@@ -79,6 +79,9 @@
     const steps = position === 1 ? ['Spoken request', 'Robot movement'] : ['Spoken request', 'First movement', 'Second movement'];
     return `<section class="screen"><p class="block-position">Block ${position} of ${total}</p><h1>${escape(block.title)}</h1>
       <p class="subtle">5 videos + Ranking</p>${paragraphs(block.body)}
+      ${window.PRETEST_CONFIG.evaluationCue.enabled ? paragraphs(copy.cueInstructions[position === 1 ? 'first' : 'second']
+        .concat(copy.cueInstructions.explanation).map(line => line.replace('{label}', () => window.PRETEST_CONFIG.evaluationCue.text)))
+        : `<p>${position === 1 ? "Focus on the robot's movement after the request." : 'Focus your evaluation on the second robot movement.'}</p>`}
       <ol class="movement-timeline" aria-label="Video sequence">${steps.map((step, index) =>
         `<li${index === steps.length - 1 ? ' class="movement-focus"' : ''}><span>${escape(step)}</span>${index === steps.length - 1 ? '<small>Focus here</small>' : ''}</li>`).join('')}</ol>
       ${footer}</section>`;

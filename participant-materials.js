@@ -112,7 +112,6 @@ window.PRETEST_MATERIALS = {
       "body": [
         "You will watch five videos.",
         "Imagine that the spoken request is your own request.",
-        "Focus on the robot's movement after the request.",
         "After each video, answer the questions based on your own interpretation."
       ]
     },
@@ -120,8 +119,7 @@ window.PRETEST_MATERIALS = {
       "title": "Block 2",
       "body": [
         "You will watch five videos.",
-        "Each video contains a spoken request followed by two robot movements.",
-        "Watch both movements, but focus your evaluation on the second movement.",
+        "Each video begins with a spoken request.",
         "Answer the questions based on your own interpretation."
       ]
     },
@@ -129,11 +127,15 @@ window.PRETEST_MATERIALS = {
       "title": "Block 3",
       "body": [
         "You will watch five videos in a different situation.",
-        "As in Block 2, focus your evaluation on the second robot movement.",
         "Base your answers on what you observe in the current situation."
       ]
     }
   ],
+  "cueInstructions": {
+    "first": ["Please evaluate the robot movement shown while the label \"{label}\" is displayed."],
+    "second": ["You will see two robot movements in each video.", "Please evaluate only the second movement, which is marked with the label \"{label}.\"", "The first movement provides context for the interaction and is not the movement you are being asked to evaluate."],
+    "explanation": "The study interface adds this label to identify the movement you should evaluate."
+  },
   "attention": {
     "title": "Attention Reminder",
     "body": [

@@ -8,6 +8,7 @@
   const D = window.PretestData;
   const DP = window.PretestDataPipe;
   const UI = window.PretestParticipantUI;
+  const Cue = window.PretestEvaluationCue;
   const copy = window.PRETEST_MATERIALS;
   const stimuli = window.PRETEST_STIMULI;
   const esc = UI.escape;
@@ -60,6 +61,7 @@
 
   try {
     D.validateStimuli(stimuli, Q);
+    stimuli.forEach(item => Cue.plan(cfg.evaluationCue, item));
     const expectedBlocks = D.getBlockIds(stimuli);
     if (!['fixed', 't1_first_random_t2'].includes(cfg.blockOrder)) {
       throw new Error('The participant instructions require the single-movement block to be first.');
@@ -1114,6 +1116,7 @@
       for (const item of block.items) {
         const info = { ...item };
         const stageQuestions = Q[item.signal_stage];
+        const cuePlan = Cue.plan(cfg.evaluationCue, item, isItemMocked(item));
 
         // Video presentation trial
         add(
@@ -1123,6 +1126,7 @@
             ${item.situation ? `<h3>Situation</h3><p>${esc(item.situation)}</p>` : ''}
             ${item.request ? `<h3>Your request</h3><p>${esc(item.request)}</p>` : ''}
             <p>Watch the entire video before answering the questions.</p>
+            ${cuePlan.evaluation_cue_enabled ? `<div class="evaluation-cue-slot"><span id="evaluation-cue" hidden>${esc(cuePlan.evaluation_cue_text)}</span></div>` : ''}
             ${isItemMocked(item) ? '<div class="mock">DEV MOCK VIDEO — playback simulated for automated/missing-video testing only</div>' : '<video id="stimulus-video" tabindex="-1" oncontextmenu="return false" playsinline preload="auto" disablepictureinpicture disableremoteplayback></video>'}
             <p id="vstatus" class="subtle" aria-live="polite"></p>
             ${renderFooter(`<button id="play" type="button">Play video</button>${item.within_block_order > 1 ? breakButton : ''}`)}
@@ -1132,6 +1136,7 @@
             current = {
               ...meta,
               ...info,
+              ...cuePlan,
               mocked_video: mocked,
               block_order: order.join(' > '),
               storage_mode: runtime.mode,
@@ -1307,6 +1312,7 @@
               loadedmetadata: () => {
                 if (Number.isFinite(v.duration)) {
                   current.video_duration_s = Number(v.duration.toFixed(3));
+                  current.evaluation_cue_planned_end_sec ??= v.duration;
                 }
               },
               playing: () => {
@@ -1362,7 +1368,12 @@
             };
 
             for (const [k, h] of Object.entries(handlers)) v.addEventListener(k, h);
+            const cue = cuePlan.evaluation_cue_enabled ? Cue.attach(v, el.querySelector('#evaluation-cue'), current, ts,
+              (visible, videoSec, elapsedMs) => log(visible ? 'evaluation_cue_shown' : 'evaluation_cue_hidden', {
+                video_time_sec: videoSec, cue_elapsed_ms: elapsedMs, playback_count: current.playback_count
+              })) : null;
             cleanup = () => {
+              cue?.dispose();
               clearTimeout(timer);
               for (const [k, h] of Object.entries(handlers)) v.removeEventListener(k, h);
             };
@@ -1399,6 +1410,7 @@
                 pausedByModal = false;
                 if (endedHandled || terminal) return;
                 if (attnCfg.restartVideoAfterWarning) {
+                  cue?.hide();
                   clearTimeout(timer);
                   internalResetting = true;
                   try {

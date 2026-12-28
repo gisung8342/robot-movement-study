@@ -67,7 +67,18 @@
     'exclusion_review',
     'research_id',
     'break_count',
-    'total_break_duration_ms'
+    'total_break_duration_ms',
+    'evaluation_cue_enabled',
+    'evaluation_cue_text',
+    'evaluation_target',
+    'evaluation_signal_onset_sec',
+    'evaluation_signal_end_sec',
+    'evaluation_cue_planned_start_sec',
+    'evaluation_cue_planned_end_sec',
+    'evaluation_cue_actual_start_video_sec',
+    'evaluation_cue_actual_end_video_sec',
+    'evaluation_cue_actual_start_elapsed_ms',
+    'evaluation_cue_actual_end_elapsed_ms'
   ];
 
   function getQuestionStages(questions) {

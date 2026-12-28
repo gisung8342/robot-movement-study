@@ -1,6 +1,6 @@
 'use strict';
 window.PRETEST_CONFIG = Object.freeze({
-  version: 'pretest-datapipe-0.5.0-v2',
+  version: 'pretest-datapipe-0.5.1-v2',
   questionnaireVersion: 'v2',
   // Execution mode:
   // - 'local_test': Local browser test only (no DataPipe network requests; localStorage + export buttons enabled).
@@ -27,6 +27,20 @@ window.PRETEST_CONFIG = Object.freeze({
   }),
 
   blockOrder: 't1_first_random_t2', // alternative: 'fixed' keeps T1 first and fixes T2 order
+  evaluationCue: Object.freeze({
+    enabled: true,
+    text: 'Movement to evaluate',
+    defaultT1OnsetSec: 3.5,
+    defaultT2OnsetSec: 10,
+    byBlock: Object.freeze({
+      T1: { leadTimeSec: 0.2, cueEndSec: 4.5 },
+      T2_Departure: { leadTimeSec: 0.3, cueEndSec: 12.5 },
+      T2_Approach: { leadTimeSec: -2.5, cueEndSec: null } // Negative lead delays the cue.
+    }),
+    // Key by video_id. A numeric evaluationEndSec sets the signal and cue end;
+    // null keeps the cue up until the video ends. Omit it to keep the block cue end.
+    byVideo: Object.freeze({})
+  }),
   randomizeWithinBlock: true,
   preloadTimeoutMs: 120000,
   playbackTimeoutMs: 45000, // max time without playback progress
