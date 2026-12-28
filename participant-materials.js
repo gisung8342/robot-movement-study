@@ -1,5 +1,5 @@
 'use strict';
-// Participant wording supplied by the research team. Document versions are in config.js.
+// Participant wording supplied by the research team.
 window.PRETEST_MATERIALS = {
   "contact": "For questions about this study, contact the research team through Prolific Messages.",
   "information": {
@@ -49,7 +49,7 @@ window.PRETEST_MATERIALS = {
       {
         "heading": "5. Compensation",
         "body": [
-          "You will receive [confirmed reward amount and currency] through Prolific upon completion.",
+          "You will receive the reward specified in the Prolific study listing upon completion.",
           "Compensation for early withdrawal or technical interruptions will follow the approved research protocol and applicable Prolific policies."
         ]
       },

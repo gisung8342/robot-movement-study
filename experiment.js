@@ -14,6 +14,7 @@
 
   const params = new URLSearchParams(location.search);
   const runtime = DP.resolveRuntimeMode(cfg, location, params);
+  const prolificIdentity = runtime.isTestMode ? null : UI.readProlificParameters(params);
   const attnCfg = {
     detectVisibilityChange: cfg.attention?.detect_visibility_change !== false,
     detectFocusLoss: cfg.attention?.detect_focus_loss !== false,
@@ -25,6 +26,9 @@
   if (badge) {
     if (runtime.mode === 'online_experiment') {
       badge.hidden = true;
+    } else if (runtime.hostedResearcherTest) {
+      badge.textContent = runtime.datapipeEnabled ? 'ONLINE RESEARCHER TEST' : 'ONLINE RESEARCHER TEST (LOCAL STORAGE)';
+      if (runtime.datapipeEnabled) badge.classList.add('datapipe');
     } else if (runtime.mode === 'datapipe_test') {
       badge.textContent = runtime.mock ? 'DATAPIPE TEST (MOCK)' : 'DATAPIPE TEST MODE';
       badge.classList.add('datapipe');
@@ -37,7 +41,9 @@
     main.innerHTML = `<section class="screen"><h1>Access locked</h1><p>${esc(runtime.blockReason)}</p></section>`;
     return;
   }
-  if (runtime.mode === 'online_experiment' && !UI.liveSetupComplete(runtime, params)) {
+  if ((runtime.datapipeEnabled && !runtime.storageConfigurationValid) ||
+      (!runtime.isTestMode && !UI.liveSetupComplete(runtime, prolificIdentity))) {
+    if (runtime.isTestMode) console.warn('DataPipe test configuration requires distinct research, consent and mapping experiment IDs.');
     main.innerHTML = '<section class="screen"><h1>Study temporarily unavailable</h1><p>Please contact the research team through Prolific.</p></section>';
     return;
   }
@@ -91,6 +97,7 @@
     questionnaire_version: cfg.questionnaireVersion || Q.version || 'v2',
     storage_mode: runtime.mode,
     test_mode: runtime.isTestMode,
+    hosted_researcher_test: runtime.hostedResearcherTest,
     mock: runtime.mock,
     mock_all: runtime.mockAll,
     mock_missing: runtime.mockMissing,
@@ -145,6 +152,7 @@
   let active = false;
   let terminal = false;
   let endRendered = false;
+  let prolificRedirectScheduled = false;
   let finalizing = false;
   let status = 'not_started';
   let current = null;
@@ -217,10 +225,11 @@
 
   const restartHref = () => {
     const q = new URLSearchParams();
-    if (runtime.local && params.get('mode')) q.set('mode', params.get('mode'));
+    if (runtime.hostedResearcherTest) q.set('mode', 'researcher_test');
+    else if (runtime.local && params.get('mode')) q.set('mode', params.get('mode'));
     if (runtime.mockAll) q.set('mock', '1');
     if (runtime.mockMissing) q.set('mock_missing', '1');
-    if (runtime.local && params.get('allow_mock_upload') === '1') q.set('allow_mock_upload', '1');
+    if (runtime.isTestMode && params.get('allow_mock_upload') === '1') q.set('allow_mock_upload', '1');
     const qs = q.toString();
     return location.pathname + (qs ? '?' + qs : '');
   };
@@ -820,13 +829,51 @@
     if (confirmed && !runtime.isTestMode) removeCurrentLocalRecord();
   }
 
-  function prolificReturn(completed) {
-    const completionUrl = completed && !runtime.isTestMode
-      ? UI.prolificUrl(cfg.prolific.completionUrl, true) : '';
-    const returnUrl = UI.prolificUrl(cfg.prolific.returnUrl) || 'https://app.prolific.com/';
-    const manualCode = completed && !runtime.isTestMode && !completionUrl ? cfg.prolific.completionCode : '';
-    return `${manualCode ? `<p>Completion code <strong>${esc(manualCode)}</strong></p>` : ''}
-      <p><a class="button-link" href="${esc(completionUrl || returnUrl)}">Return to Prolific</a></p>`;
+  function prolificReturn(completionPath) {
+    if (runtime.isTestMode) {
+      return completionPath ? `<p>Prolific destination in a live session</p><p><code id="planned-prolific-url" class="planned-url">${esc(completionPath.url)}</code></p>` : '';
+    }
+    if (!completionPath) {
+      const returnUrl = UI.prolificUrl(cfg.prolific.returnUrl) || 'https://app.prolific.com/submissions';
+      return `<p><a class="button-link" href="${esc(returnUrl)}">Return to Prolific</a></p>`;
+    }
+    return `<p><a id="prolific-complete" class="button-link" href="${esc(completionPath.url)}" rel="noreferrer">Continue to Prolific</a></p>
+      <p>If Prolific does not open, copy this code and enter it there.</p>
+      <label for="prolific-code">Prolific completion code</label>
+      <input id="prolific-code" type="text" value="${esc(completionPath.code)}" size="12" readonly>
+      <button id="copy-prolific-code" type="button" class="secondary">Copy code</button>
+      <p id="copy-prolific-status" class="subtle" role="status"></p>
+      <p id="prolific-redirect-status" class="subtle" role="status"></p>`;
+  }
+
+  function bindProlificCompletion(completionPath) {
+    if (!completionPath || runtime.isTestMode) return;
+    main.querySelector('#copy-prolific-code').onclick = async () => {
+      const input = main.querySelector('#prolific-code');
+      const feedback = main.querySelector('#copy-prolific-status');
+      try {
+        await navigator.clipboard.writeText(input.value);
+        feedback.textContent = 'Code copied.';
+      } catch {
+        input.focus();
+        input.select();
+        feedback.textContent = 'The code is selected. Use your browser’s copy command.';
+      }
+    };
+    if (prolificRedirectScheduled) return;
+    prolificRedirectScheduled = true;
+    const timer = window.setTimeout(() => {
+      if (navigator.onLine !== false) {
+        try {
+          location.assign(completionPath.url);
+          return;
+        } catch {
+          // Keep the manual link and code available if navigation cannot start.
+        }
+      }
+      main.querySelector('#prolific-redirect-status').textContent = 'Automatic return could not start. Use the link or copy the code above.';
+    }, 2500);
+    main.querySelector('#prolific-complete').addEventListener('click', () => window.clearTimeout(timer), { once: true });
   }
 
   function canRetryData() {
@@ -889,8 +936,10 @@
         <p class="subtle">Status ${esc(status)} · Warnings ${attn.warningCount} · Saved local runs ${countSavedRuns()}</p>` : '';
     const testRestart = runtime.showResearcherTools ? `<p><a href="${esc(restartHref())}">Start a new test run</a></p>` : '';
     const reference = consentRecord ? `<p class="subtle">Reference ID ${esc(runId)}</p>` : '';
-    const returnLink = prolificReturn(completed);
+    const completionPath = UI.prolificCompletionPath(status);
+    const returnLink = prolificReturn(completionPath);
     main.innerHTML = `<section class="screen">${message}${renderUploadStatusHtml()}${returnLink}${reference}${testTools}${testRestart}</section>`;
+    bindProlificCompletion(completionPath);
 
     const retry = main.querySelector('#retry-upload');
     if (retry) retry.onclick = async () => {
@@ -2013,16 +2062,14 @@
       agree.onclick = () => {
         if (consentRecord || !items.every(item => item.checked)) return;
         const { title, intro, statements, confirmation } = copy.consent;
-        const consentText = [title, UI.consentVersion, UI.versionDate, intro, ...statements, confirmation].join('\n');
+        const consentText = [title, intro, ...statements, confirmation].join('\n');
         consentRecord = {
           trial_type: 'informed_consent',
           consent_record_id: `${runId}_consent`,
           research_id: runId,
           consent_given: true,
           consent_timestamp_utc: new Date().toISOString(),
-          information_sheet_version: UI.informationVersion,
-          consent_form_version: UI.consentVersion,
-          document_version_date: UI.versionDate,
+          document_version_date: null,
           study_version: cfg.version,
           run_id: runId,
           ...Object.fromEntries(items.map((item, i) => [`consent_item_${String(i + 1).padStart(2, '0')}`, item.checked]))
@@ -2052,9 +2099,7 @@
       trial_type: 'participant_mapping',
       research_id: runId,
       run_id: runId,
-      prolific_pid: params.get('PROLIFIC_PID'),
-      prolific_study_id: params.get('STUDY_ID'),
-      prolific_session_id: params.get('SESSION_ID')
+      ...prolificIdentity
     };
   }
 
@@ -2062,24 +2107,18 @@
     currentScreen = 'consent_saving';
     main.innerHTML = '<section class="screen"><h1>Saving your consent…</h1><p role="status">Please keep this page open until saving is confirmed.</p></section>';
     let failedResult;
-    let setupIssue = '';
     let stage = 'document_hash';
     try {
       if (!consentRecord.information_sheet_sha256) {
         const [sheetHash, formHash] = await Promise.all([documentHash(sheetText), documentHash(consentText)]);
         consentRecord.information_sheet_sha256 = sheetHash;
         consentRecord.consent_form_sha256 = formHash;
+        consentRecord.information_sheet_version = `sha256:${sheetHash}`;
+        consentRecord.consent_form_version = `sha256:${formHash}`;
       }
 
       if (runtime.datapipeEnabled) {
-        const { experimentId, consentExperimentId, mappingExperimentId, baseUrl, retry } = runtime;
-        stage = 'experiment_configuration';
-        if (!consentExperimentId) setupIssue = 'missing_consent_experiment_id';
-        else if (consentExperimentId === experimentId ||
-          (mappingExperimentId && [experimentId, consentExperimentId].includes(mappingExperimentId))) {
-          setupIssue = 'experiment_ids_must_be_distinct';
-        }
-        if (setupIssue) throw new Error(setupIssue);
+        const { consentExperimentId, mappingExperimentId, baseUrl, retry } = runtime;
         if (!DP.isDeliveryConfirmed(consentResult)) {
           stage = 'consent_upload';
           consentResult = await DP.uploadWithRetry({
@@ -2089,25 +2128,23 @@
           failedResult = consentResult;
           if (!DP.isDeliveryConfirmed(consentResult)) throw new Error('Consent storage unconfirmed');
         }
-        if (mappingExperimentId) {
-          stage = 'mapping_upload';
-          failedResult = undefined;
-          mappingRecord ??= mappingForRun();
-          mappingResult = await DP.uploadWithRetry({
-            experimentId: mappingExperimentId, baseUrl, retry,
-            filename: filenames.mappingJson, data: JSON.stringify(mappingRecord)
-          });
-          failedResult = mappingResult;
-          if (!DP.isDeliveryConfirmed(mappingResult)) throw new Error('Mapping storage unconfirmed');
-        }
+        stage = 'mapping_upload';
+        failedResult = undefined;
+        mappingRecord ??= mappingForRun();
+        mappingResult = await DP.uploadWithRetry({
+          experimentId: mappingExperimentId, baseUrl, retry,
+          filename: filenames.mappingJson, data: JSON.stringify(mappingRecord)
+        });
+        failedResult = mappingResult;
+        if (!DP.isDeliveryConfirmed(mappingResult)) throw new Error('Mapping storage unconfirmed');
       } else {
         stage = 'local_storage';
         localStorage.setItem(`latency_pretest_consent_${runId}`, JSON.stringify(consentRecord));
       }
     } catch {
-      if (runtime.local && runtime.isTestMode) {
+      if (runtime.isTestMode) {
         const httpStatus = failedResult?.status || null;
-        console.warn('Consent flow could not confirm storage.', { stage, setupIssue: setupIssue || null, httpStatus });
+        console.warn('Consent flow could not confirm storage.', { stage, httpStatus });
       }
       const pending = failedResult?.status === 202;
       const duplicate = failedResult?.duplicate_filename;
@@ -2116,7 +2153,7 @@
         <p role="alert">${esc(message)}</p>
         <p>Contact the research team through Prolific Messages and include the reference ID below.</p>
         <p class="subtle">Reference ID ${esc(runId)}</p>
-        ${renderFooter(pending || duplicate || setupIssue ? '' : '<button id="retry-consent" type="button">Retry saving consent</button>')}</section>`;
+        ${renderFooter(pending || duplicate ? '' : '<button id="retry-consent" type="button">Retry saving consent</button>')}</section>`;
       const retry = main.querySelector('#retry-consent');
       if (retry) retry.onclick = () => { void saveConsent(sheetText, consentText); };
       main.querySelector('#stop-study-btn').onclick = openStopConfirmation;
@@ -2130,8 +2167,8 @@
     meta.started_at = consentRecord.consent_timestamp_utc;
     meta.consented_at = consentRecord.consent_timestamp_utc;
     meta.consent_record_id = consentRecord.consent_record_id;
-    meta.information_sheet_version = UI.informationVersion;
-    meta.consent_form_version = UI.consentVersion;
+    meta.information_sheet_version = consentRecord.information_sheet_version;
+    meta.consent_form_version = consentRecord.consent_form_version;
     progress();
     log('consent_saved');
     showEligibility();
@@ -2335,8 +2372,11 @@
         return;
       }
 
-      const devMockHref = location.pathname + (location.search ? location.search + '&mock_missing=1' : '?mock_missing=1');
-      const fullMockHref = location.pathname + '?mock=1';
+      const devMockHref = new URL(restartHref(), location.origin);
+      devMockHref.searchParams.set('mock_missing', '1');
+      const fullMockHref = new URL(location.pathname, location.origin);
+      if (runtime.hostedResearcherTest) fullMockHref.searchParams.set('mode', 'researcher_test');
+      fullMockHref.searchParams.set('mock', '1');
       main.innerHTML = `<section class="screen">
         <h1>Required video file(s) missing</h1>
         <div class="status-box status-err">

@@ -10,4 +10,3 @@ body > header, #progress, #modal-root, .print-controls, .development-notice { di
 .information-section { margin: 1rem 0; }
 .information-sheet p, .information-sheet li { orphans: 2; widows: 2; }
 .study-cards { break-inside: avoid; }
-.document-version { break-before: avoid; }

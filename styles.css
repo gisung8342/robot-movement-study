@@ -105,6 +105,7 @@ code{background:#eef3f7;padding:1px 5px;border-radius:4px;font-size:.9em;word-br
 .movement-timeline small{font-weight:600}
 .button-link{display:inline-block;background:var(--accent);color:white;text-decoration:none;border-radius:6px;padding:9px 16px}
 .button-link:focus-visible{outline:3px solid #e1ad4d;outline-offset:2px}
+.planned-url{overflow-wrap:anywhere}
 
 @media(max-width:730px){
   #experiment{margin:8px;padding:15px}

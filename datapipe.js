@@ -28,11 +28,15 @@
     const local = isLocalHost(hostname);
     const configuredMode = VALID_MODES.has(cfg?.mode) ? cfg.mode : 'local_test';
     const urlMode = params?.get?.('mode');
-    const mock = local && params?.get?.('mock') === '1';
-    const mockMissing = local && params?.get?.('mock_missing') === '1';
+    const hostedResearcherTest = !local && urlMode === 'researcher_test' && loc?.protocol === 'https:' &&
+      `${loc.origin}${loc.pathname}` === cfg?.researcherPreviewUrl;
+    const mayTest = local || hostedResearcherTest;
+    const mock = mayTest && params?.get?.('mock') === '1';
+    const mockMissing = mayTest && params?.get?.('mock_missing') === '1';
     const isAnyMock = mock || mockMissing;
 
     let mode = configuredMode;
+    if (hostedResearcherTest || (local && mode === 'online_experiment')) mode = 'datapipe_test';
     if (local && cfg?.allowModeUrlOverride && (urlMode === 'local_test' || urlMode === 'datapipe_test')) {
       mode = urlMode;
     }
@@ -44,19 +48,24 @@
     if (mode === 'online_experiment' && !liveEnabled) {
       allowed = false;
       blockReason = 'Online experiment mode is locked (liveCollectionEnabled is false).';
-    } else if (!local && (!liveEnabled || mode !== 'online_experiment')) {
+    } else if (!mayTest && (!liveEnabled || mode !== 'online_experiment')) {
       allowed = false;
-      blockReason = 'This prototype is locked to localhost testing. Live collection is not enabled in this version.';
+      blockReason = 'Live collection is not enabled. Use the designated researcher preview or localhost for testing.';
     }
 
     const dp = cfg?.datapipe || {};
     const live = mode === 'online_experiment';
-    const experimentId = String((live ? dp.researchExperimentId : dp.experimentId) || '').trim();
-    const consentExperimentId = String((live ? dp.consentExperimentId : dp.consentTestExperimentId) || '').trim();
-    const mappingExperimentId = String((live ? dp.mappingExperimentId : dp.mappingTestExperimentId) || '').trim();
-    const allowMockUpload = Boolean(dp.allowMockUpload || (local && params?.get?.('allow_mock_upload') === '1'));
+    const normalizeIds = ids => ids.map(id => String(id || '').trim());
+    const testIds = normalizeIds([dp.experimentId, dp.consentTestExperimentId, dp.mappingTestExperimentId]);
+    const liveIds = normalizeIds([dp.researchExperimentId, dp.consentExperimentId, dp.mappingExperimentId]);
+    const selectedIds = live ? liveIds : testIds;
+    const otherIds = live ? testIds : liveIds;
+    const [experimentId, consentExperimentId, mappingExperimentId] = selectedIds;
+    const storageConfigurationValid = new Set(selectedIds).size === selectedIds.length &&
+      selectedIds.every(id => id && !otherIds.includes(id));
+    const allowMockUpload = Boolean(dp.allowMockUpload || (mayTest && params?.get?.('allow_mock_upload') === '1'));
 
-    let datapipeEnabled = (mode === 'datapipe_test' || mode === 'online_experiment') && Boolean(experimentId);
+    let datapipeEnabled = mode === 'datapipe_test' || mode === 'online_experiment';
     let mockDowngraded = false;
 
     if (datapipeEnabled && isAnyMock && !allowMockUpload) {
@@ -72,6 +81,8 @@
       allowed,
       blockReason,
       local,
+      hostedResearcherTest,
+      storageConfigurationValid,
       configuredMode,
       mode: effectiveMode,
       isTestMode,

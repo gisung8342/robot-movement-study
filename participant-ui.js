@@ -1,7 +1,7 @@
 'use strict';
 (() => {
   const copy = window.PRETEST_MATERIALS;
-  const { documents, prolific, datapipe, finalStimuliVerified, version } = window.PRETEST_CONFIG;
+  const { documents, prolific, finalStimuliVerified } = window.PRETEST_CONFIG;
   const escape = value => String(value ?? '').replace(/[&<>"']/g, character => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   })[character]);
@@ -21,12 +21,6 @@
   const paragraphs = body => body.map(line => line.startsWith('**') && line.endsWith('**')
     ? `<p><strong>${escape(line.slice(2, -2))}</strong></p>` : `<p>${escape(line)}</p>`).join('');
 
-  const informationVersion = documents.informationSheetVersion || 'Development draft';
-  const consentVersion = documents.consentFormVersion || 'Development draft';
-  const versionDate = documents.versionDate || 'Pending confirmation';
-  const reward = documents.rewardAmount && documents.rewardCurrency
-    ? `${documents.rewardAmount} ${documents.rewardCurrency}` : '[confirmed reward amount and currency]';
-
   function informationSheet(testNotice) {
     const info = copy.information;
     return `<section class="screen information-sheet" aria-labelledby="information-title">
@@ -36,10 +30,9 @@
       ${info.sections.map(({heading, body}) => `<section class="information-section"><h2>${escape(heading)}</h2>${body.map(line => {
         if (Array.isArray(line)) return list(line.map(item => item === 'Duration: Approximately 34 minutes.'
           ? `Duration: Approximately ${documents.estimatedDurationMinutes} minutes.` : item));
-        return `<p>${escape(line.replace('[confirmed reward amount and currency]', () => reward))}</p>`;
+        return `<p>${escape(line)}</p>`;
       }).join('')}</section>`).join('')}
       <p>${escape(copy.contact)}</p>
-      <p class="subtle document-version">Information Sheet Version ${escape(informationVersion)} · ${escape(versionDate)}</p>
       <p class="print-controls subtle">To save a copy, select <strong>Save as PDF</strong> as the destination in your browser’s print dialog.</p>
       <div class="screen-footer print-controls"><div class="footer-primary">
         <button type="button" class="secondary" id="save-pdf">Save as PDF</button>
@@ -55,7 +48,6 @@
     const consent = copy.consent;
     const total = consent.statements.length;
     return `<section class="screen"><h1>${escape(consent.title)}</h1>
-      <p class="subtle">Version ${escape(consentVersion)} · ${escape(versionDate)}</p>
       <p>${escape(consent.intro)}</p>
       <ol class="consent-list">${consent.statements.map((statement, index) =>
         `<li><label class="choice"><input name="consent-item" type="checkbox" value="${index + 1}" autocomplete="off"><span>${escape(statement)}</span></label></li>`).join('')}</ol>
@@ -108,27 +100,50 @@
     } catch { return ''; }
   }
 
-  function liveSetupComplete(runtime, params) {
-    const ids = [runtime.experimentId, runtime.consentExperimentId, runtime.mappingExperimentId];
-    const testIds = [datapipe.experimentId, datapipe.consentTestExperimentId, datapipe.mappingTestExperimentId];
-    const required = [version, documents.informationSheetVersion, documents.consentFormVersion, documents.versionDate];
-    const isFinalValue = value => {
-      const text = String(value || '').trim();
-      return Boolean(text && !/^(?:\[|<|tbd\b|pending\b|placeholder\b|development draft\b)/i.test(text));
-    };
-    return finalStimuliVerified === true && datapipe.separatedStorageVerified === true && runtime.datapipeEnabled &&
-      runtime.uploadRawJson && runtime.uploadAnalysisCsv && !runtime.mock &&
-      new Set(ids).size === ids.length && ids.every(id => id && !testIds.includes(id)) &&
-      required.every(isFinalValue) && /^\d{4}-\d{2}-\d{2}$/.test(versionDate) &&
-      Number.isFinite(Number(documents.rewardAmount)) && Number(documents.rewardAmount) > 0 &&
-      Number.isFinite(documents.estimatedDurationMinutes) && documents.estimatedDurationMinutes > 0 &&
-      /^[A-Z]{3}$/.test(documents.rewardCurrency) &&
-      prolificUrl(prolific.returnUrl) && (prolificUrl(prolific.completionUrl, true) || /^[A-Za-z0-9]+$/.test(prolific.completionCode)) &&
-      ['PROLIFIC_PID', 'STUDY_ID', 'SESSION_ID'].every(key => /^[A-Za-z0-9_-]{1,128}$/.test(params.get(key) || ''));
+  function readProlificParameters(params) {
+    const fields = [
+      ['prolific_pid', 'PROLIFIC_PID'],
+      ['prolific_study_id', 'STUDY_ID'],
+      ['prolific_session_id', 'SESSION_ID']
+    ];
+    const identity = {};
+    for (const [field, alias] of fields) {
+      const values = new Set([...params.getAll(field), ...params.getAll(alias)]);
+      if (values.size !== 1) return null;
+      const [value] = values;
+      if (!/^[A-Za-z0-9_-]{1,128}$/.test(value)) return null;
+      identity[field] = value;
+    }
+    return identity;
+  }
+
+  function prolificCompletionPath(status) {
+    let code, url;
+    if (status === 'completed') {
+      code = prolific.completionCode;
+      url = prolificUrl(prolific.completionUrl, true);
+    } else if (status === 'ineligible') {
+      code = prolific.screenedOutCode;
+      url = prolificUrl(prolific.screenedOutUrl, true);
+    } else {
+      return null;
+    }
+    if (!code || !/^[A-Za-z0-9]+$/.test(code) || !url) return null;
+    const codes = new URL(url).searchParams.getAll('cc');
+    return codes.length === 1 && codes[0] === code ? { url, code } : null;
+  }
+
+  function liveSetupComplete(runtime, identity) {
+    const normal = prolificCompletionPath('completed');
+    const screened = prolificCompletionPath('ineligible');
+    return Boolean(runtime.allowed && runtime.mode === 'online_experiment' && finalStimuliVerified === true &&
+      runtime.datapipeEnabled && runtime.storageConfigurationValid &&
+      runtime.uploadRawJson && runtime.uploadAnalysisCsv && !runtime.mock && identity &&
+      normal && screened && normal.code !== screened.code);
   }
 
   window.PretestParticipantUI = {
     escape, cards, paragraphs, informationSheet, consentForm, instructions, blockInstructions, completion, prolificUrl,
-    liveSetupComplete, informationVersion, consentVersion, versionDate
+    readProlificParameters, prolificCompletionPath, liveSetupComplete
   };
 })();

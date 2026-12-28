@@ -1,6 +1,6 @@
 'use strict';
 window.PRETEST_CONFIG = Object.freeze({
-  version: 'pretest-datapipe-0.4.1-v2',
+  version: 'pretest-datapipe-0.5.0-v2',
   questionnaireVersion: 'v2',
   // Execution mode:
   // - 'local_test': Local browser test only (no DataPipe network requests; localStorage + export buttons enabled).
@@ -8,22 +8,22 @@ window.PRETEST_CONFIG = Object.freeze({
   // - 'online_experiment': Future live Prolific/GitHub Pages mode (requires liveCollectionEnabled: true; hides all researcher tools & previous-run data).
   mode: 'datapipe_test',
   allowModeUrlOverride: true, // On localhost only, ?mode=local_test or ?mode=datapipe_test can override mode for testing.
+  researcherPreviewUrl: 'https://gisung8342.github.io/robot-movement-study/', // Use ?mode=researcher_test at this exact page.
   liveCollectionEnabled: false, // Deployment intentionally locked during localhost testing.
   finalStimuliVerified: false, // T1_A5_UserOrientedNod.mp4 is currently a placeholder.
 
   documents: Object.freeze({
-    informationSheetVersion: '',
-    consentFormVersion: '',
-    versionDate: '', // ISO date of the approved documents
-    estimatedDurationMinutes: 34,
-    rewardAmount: '',
-    rewardCurrency: ''
+    estimatedDurationMinutes: 34
   }),
 
   prolific: Object.freeze({
-    completionCode: '',
-    completionUrl: '', // Official study-specific Prolific URL, if using a redirect
-    returnUrl: '' // Participant dashboard or approved early-exit URL, without a completion code
+    // Normal completion — Manually review in the Prolific Dashboard.
+    completionCode: 'C1ANFETM',
+    completionUrl: 'https://app.prolific.com/submissions/complete?cc=C1ANFETM',
+    // Eligibility screen-out — Approve and pay in the Prolific Dashboard.
+    screenedOutCode: 'C15775FT',
+    screenedOutUrl: 'https://app.prolific.com/submissions/complete?cc=C15775FT',
+    returnUrl: '' // Optional early-exit URL. Defaults to Prolific Submissions.
   }),
 
   blockOrder: 't1_first_random_t2', // alternative: 'fixed' keeps T1 first and fixes T2 order
@@ -47,7 +47,7 @@ window.PRETEST_CONFIG = Object.freeze({
     researchExperimentId: '8YReBJO24Pp9', // Latency_PAI_Pretest_Research
     consentExperimentId: '28n77Zncz6T0', // Latency_PAI_Pretest_Consent
     mappingExperimentId: 'wamXBw7jQyyN', // Latency_PAI_Pretest_Mapping
-    separatedStorageVerified: false, // Confirm actual Drive access and DataPipe validation before enabling live collection.
+    separatedStorageVerified: false, // Researcher checklist marker for Drive access and Validation.
     baseUrl: 'https://pipe.jspsych.org',
     stream: true, // Uses @jspsych/extension-pipe@0.2.0 incremental trial staging (.partial.json recovery on abrupt exit)
     uploadRawJson: true, // Primary file owned by extension-pipe (cancels .partial.json on confirmed save)
