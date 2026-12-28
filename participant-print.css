@@ -1,0 +1,13 @@
+@page { margin: 15mm; }
+
+html, body { height: auto; background: white; color: black; }
+body > header, #progress, #modal-root, .print-controls, .development-notice { display: none !important; }
+#experiment { max-width: none; min-height: 0; margin: 0; padding: 0; border: 0; border-radius: 0; }
+#experiment > :not(.information-sheet) { display: none !important; }
+.information-sheet { max-width: none; font-size: 11pt; line-height: 1.4; }
+.information-sheet h1 { font-size: 20pt; }
+.information-sheet h2 { break-after: avoid; font-size: 13pt; }
+.information-section { margin: 1rem 0; }
+.information-sheet p, .information-sheet li { orphans: 2; widows: 2; }
+.study-cards { break-inside: avoid; }
+.document-version { break-before: avoid; }

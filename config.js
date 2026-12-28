@@ -1,0 +1,73 @@
+'use strict';
+window.PRETEST_CONFIG = Object.freeze({
+  version: 'pretest-datapipe-0.4.1-v2',
+  questionnaireVersion: 'v2',
+  // Execution mode:
+  // - 'local_test': Local browser test only (no DataPipe network requests; localStorage + export buttons enabled).
+  // - 'datapipe_test': Localhost DataPipe integration test (streams via extension-pipe + uploads CSV/JSON to DataPipe; keeps local backup & test verification UI).
+  // - 'online_experiment': Future live Prolific/GitHub Pages mode (requires liveCollectionEnabled: true; hides all researcher tools & previous-run data).
+  mode: 'datapipe_test',
+  allowModeUrlOverride: true, // On localhost only, ?mode=local_test or ?mode=datapipe_test can override mode for testing.
+  liveCollectionEnabled: false, // Deployment intentionally locked during localhost testing.
+  finalStimuliVerified: false, // T1_A5_UserOrientedNod.mp4 is currently a placeholder.
+
+  documents: Object.freeze({
+    informationSheetVersion: '',
+    consentFormVersion: '',
+    versionDate: '', // ISO date of the approved documents
+    estimatedDurationMinutes: 34,
+    rewardAmount: '',
+    rewardCurrency: ''
+  }),
+
+  prolific: Object.freeze({
+    completionCode: '',
+    completionUrl: '', // Official study-specific Prolific URL, if using a redirect
+    returnUrl: '' // Participant dashboard or approved early-exit URL, without a completion code
+  }),
+
+  blockOrder: 't1_first_random_t2', // alternative: 'fixed' keeps T1 first and fixes T2 order
+  randomizeWithinBlock: true,
+  preloadTimeoutMs: 120000,
+  playbackTimeoutMs: 45000, // max time without playback progress
+
+  // Attention monitoring policy (Section 24: 1 warning across entire session, terminate on 2nd independent distraction)
+  attention: Object.freeze({
+    detect_visibility_change: true,
+    detect_focus_loss: true,
+    max_attention_warnings: 1,
+    terminate_on_repeated_distraction: true,
+    restart_video_after_warning: true
+  }),
+
+  datapipe: Object.freeze({
+    experimentId: 'QhXtniCZHjnJ', // Latency_PAI_Pretest_Test (Google Drive)
+    consentTestExperimentId: 'BcRr9NC05b0b', // Latency_PAI_Pretest_consent-test
+    mappingTestExperimentId: '0YzWkSOGpBOU', // Latency_PAI_Pretest_Mapping_Test, synthetic IDs only
+    researchExperimentId: '8YReBJO24Pp9', // Latency_PAI_Pretest_Research
+    consentExperimentId: '28n77Zncz6T0', // Latency_PAI_Pretest_Consent
+    mappingExperimentId: 'wamXBw7jQyyN', // Latency_PAI_Pretest_Mapping
+    separatedStorageVerified: false, // Confirm actual Drive access and DataPipe validation before enabling live collection.
+    baseUrl: 'https://pipe.jspsych.org',
+    stream: true, // Uses @jspsych/extension-pipe@0.2.0 incremental trial staging (.partial.json recovery on abrupt exit)
+    uploadRawJson: true, // Primary file owned by extension-pipe (cancels .partial.json on confirmed save)
+    uploadAnalysisCsv: true, // Secondary Long Format CSV (1 row per encountered video; 15 rows when completed)
+    allowMockUpload: false, // Prevents accidental mock-mode uploads to Google Drive unless explicitly enabled (?allow_mock_upload=1)
+    filenamePrefix: Object.freeze({
+      local_test: 'LOCAL_TEST_V2',
+      datapipe_test: 'TEST_V2',
+      datapipe_test_mock: 'TEST_V2_MOCK',
+      online_experiment: 'LIVE_V2'
+    }),
+    retry: Object.freeze({
+      maxAttempts: 3,
+      baseDelayMs: 1500,
+      backoffFactor: 2,
+      requestTimeoutMs: 25000
+    }),
+    // IRB withdrawal / mid-study stop data policy:
+    // - 'retain_partial': Preserves IRB-permitted partial responses & participant_requested_stop metadata on mid-study stop (pre-consent decline still records zero data).
+    // - 'delete_data': Purges research responses on mid-study stop (removes local data, skips analysis CSV, submits purged tombstone with sessionId so DataPipe discards staged trials).
+    withdrawalPolicy: 'retain_partial'
+  })
+});
