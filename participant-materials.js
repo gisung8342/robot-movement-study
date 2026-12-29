@@ -32,7 +32,7 @@ window.PRETEST_MATERIALS = {
           [
             "Duration: Approximately 34 minutes.",
             "Watch 15 short robot videos across three blocks.",
-            "Answer seven questions after each video.",
+            "You may replay each video before choosing to continue to its seven questions on one page.",
             "Rank five robot movements at the end of each block."
           ],
           "No physical robot, VR headset, or spoken response is required."
@@ -94,7 +94,7 @@ window.PRETEST_MATERIALS = {
       "Read the situation description.",
       "Imagine that the spoken request is your own request.",
       "Watch the entire video and observe the robot's movements.",
-      "Answer the questions based on your own interpretation."
+      "Replay the video if needed, or select Continue to questions to answer all seven questions on one page."
     ],
     "ranking": "At the end of each block, rank the five robot movements.",
     "importantHeading": "Important",
@@ -131,8 +131,22 @@ window.PRETEST_MATERIALS = {
       ]
     }
   ],
+  "practice": {
+    "intro": [
+      "Before you begin the next block, you will watch a short practice video.",
+      "In the following videos, the robot will perform two movements.",
+      "The first movement provides context for the interaction. You will be asked to evaluate only the second movement.",
+      "The label 'Movement to evaluate' will appear on the screen to help you identify the movement you should evaluate.",
+      "This label is part of the study interface and is not a signal produced by the robot.",
+      "Please watch the practice video to become familiar with this label."
+    ],
+    "complete": [
+      "You have completed the practice trial.",
+      "In the following videos, please evaluate only the movement marked 'Movement to evaluate.'"
+    ],
+    "summary": "You will also see one separate practice video before the first block with two robot movements."
+  },
   "cueInstructions": {
-    "first": ["Please evaluate the robot movement shown while the label \"{label}\" is displayed."],
     "second": ["You will see two robot movements in each video.", "Please evaluate only the second movement, which is marked with the label \"{label}.\"", "The first movement provides context for the interaction and is not the movement you are being asked to evaluate."],
     "explanation": "The study interface adds this label to identify the movement you should evaluate."
   },

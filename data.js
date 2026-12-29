@@ -78,7 +78,15 @@
     'evaluation_cue_actual_start_video_sec',
     'evaluation_cue_actual_end_video_sec',
     'evaluation_cue_actual_start_elapsed_ms',
-    'evaluation_cue_actual_end_elapsed_ms'
+    'evaluation_cue_actual_end_elapsed_ms',
+    'video_play_count', 'video_replay_count', 'video_replay_completed_count',
+    'video_first_play_start_time', 'video_first_play_end_time', 'video_last_play_end_time',
+    'video_total_watch_time_ms', 'video_to_question_transition_time', 'video_post_play_decision_time_ms',
+    'questionnaire_start_time', 'questionnaire_submit_time', 'questionnaire_total_rt_ms',
+    ...Array.from({ length: 7 }, (_, i) => [
+      'item_first_response_rt_ms', 'item_last_response_rt_ms', 'item_response_change_count',
+      'item_final_response', 'item_response_order'
+    ].map(key => `q${i + 1}_${key}`)).flat()
   ];
 
   function getQuestionStages(questions) {
@@ -165,7 +173,6 @@
       return { videoCount: 0, maxVideoQuestions: 0, minVideoQuestions: 0, rankingCount: 0, maxTotalItems: 0, minTotalItems: 0 };
     }
     let maxVideoQuestions = 0;
-    let conditionalSkippable = 0;
     const blockSet = new Set();
 
     for (const item of stimuli) {
@@ -173,7 +180,6 @@
       const list = qMap[item.signal_stage];
       if (Array.isArray(list)) {
         maxVideoQuestions += list.length;
-        conditionalSkippable += list.filter(q => Boolean(q.skipWhen)).length;
       }
     }
 
@@ -186,10 +192,10 @@
     return {
       videoCount: stimuli.length,
       maxVideoQuestions,
-      minVideoQuestions: maxVideoQuestions - conditionalSkippable,
+      minVideoQuestions: maxVideoQuestions,
       rankingCount,
       maxTotalItems: maxVideoQuestions + rankingCount,
-      minTotalItems: maxVideoQuestions - conditionalSkippable + rankingCount
+      minTotalItems: maxVideoQuestions + rankingCount
     };
   }
 
@@ -304,6 +310,7 @@
     buildCols,
     deriveQuestionSchema,
     getOtherFieldName,
+    hasOtherOption,
     countEvaluationTotals,
     countTotalQuestions,
     getBlockIds,

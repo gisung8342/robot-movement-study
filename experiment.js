@@ -143,6 +143,12 @@
     };
   }
 
+  const practiceItem = { video_id: 'practice_t2', block_id: 'practice_t2', signal_stage: 'T2', video_file: cfg.practice.videoFile };
+  let practiceMock = false;
+  const practice = cfg.practice.enabled ? {
+    is_practice: true, practice_started: false, practice_completed: false, practice_play_count: 0,
+    practice_replay_count: 0, practice_duration_ms: null, practice_cue_events: []
+  } : null;
   const rows = [];
   const events = [];
   const answers = [];
@@ -292,6 +298,7 @@
       question_responses: answers,
       block_rankings: blockRankings,
       video_trials: rows,
+      practice_trial: practice,
       jspsych_trials: jsPsych ? jsPsych.data.get().values() : []
     };
   }
@@ -987,21 +994,83 @@
     return `<div class="screen-footer"><div class="footer-primary">${primaryHtml}</div><div class="footer-secondary"><button id="${stopId}" type="button" class="btn-stop">${esc(stopLabel)}</button></div></div>`;
   }
 
+  function practiceCueConfig(mocked) {
+    const { signalOnsetSec, cueStartSec, cueEndSec } = mocked
+      ? { signalOnsetSec: 1, cueStartSec: 0.8, cueEndSec: 2.4 } : cfg.practice;
+    return {
+      ...cfg.evaluationCue,
+      enabled: true,
+      byBlock: { practice_t2: { leadTimeSec: signalOnsetSec - cueStartSec, cueEndSec } },
+      byVideo: { practice_t2: { evaluationStartSec: signalOnsetSec } }
+    };
+  }
+
+  async function preparePractice() {
+    const { videoFile, signalOnsetSec, cueStartSec, cueEndSec } = cfg.practice;
+    const sameStimulus = typeof videoFile === 'string' && videoFile.length && (() => {
+      try {
+        const path = decodeURIComponent(new URL(videoFile, document.baseURI).pathname).toLowerCase();
+        return stimuli.some(item => path.endsWith('/' + item.video_file.toLowerCase()) ||
+          path.split('/').pop() === item.video_file.toLowerCase().split('/').pop());
+      } catch { return true; }
+    })();
+    const configured = typeof videoFile === 'string' && videoFile.trim() && !sameStimulus &&
+      [signalOnsetSec, cueStartSec, cueEndSec].every(Number.isFinite) &&
+      signalOnsetSec >= 0 && cueStartSec >= 0 && cueEndSec > Math.max(signalOnsetSec, cueStartSec);
+    if (configured && !runtime.mockAll) {
+      try {
+        const response = await fetch(videoFile, { method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(cfg.preloadTimeoutMs) });
+        if (response.ok && !response.headers.get('content-type')?.includes('text/html')) return true;
+      } catch { /* Test mode can use simulated practice if the asset is unavailable. */ }
+    }
+    if (runtime.isTestMode) { practiceMock = true; return true; }
+    main.innerHTML = '<section class="screen"><h1>Study temporarily unavailable</h1><p>The required practice video is unavailable or its timing has not been configured.</p></section>';
+    return false;
+  }
+
+  function mockVideo(duration) {
+    const video = Object.assign(new EventTarget(), { currentTime: 0, duration, paused: true, ended: false });
+    let frame, wallStart, mediaStart;
+    const advance = now => {
+      video.currentTime = Math.min(duration, mediaStart + (now - wallStart) / 1000);
+      video.dispatchEvent(new Event('timeupdate'));
+      if (video.currentTime >= duration) {
+        video.ended = video.paused = true;
+        video.dispatchEvent(new Event('ended'));
+      } else frame = requestAnimationFrame(advance);
+    };
+    video.play = async () => {
+      if (!video.paused) return;
+      video.paused = video.ended = false;
+      mediaStart = video.currentTime;
+      wallStart = performance.now();
+      video.dispatchEvent(new Event('playing'));
+      if (!video.paused) frame = requestAnimationFrame(advance);
+    };
+    video.pause = () => {
+      video.paused = true;
+      cancelAnimationFrame(frame);
+      video.dispatchEvent(new Event('pause'));
+    };
+    return video;
+  }
+
   function buildStudyTimeline() {
     const timeline = [];
 
-    function add(kind, html, setup, data = {}, extraTrialOpts = {}) {
+    function add(kind, html, setup, data = {}, isPractice = false) {
       timeline.push({
         type: jsPsychHtmlButtonResponse,
         choices: [],
         stimulus: html,
         data: { screen_type: kind, ...data },
-        ...extraTrialOpts,
+
         on_load: () => {
           if (terminal) return;
           const container = jsPsych.getDisplayElement();
           currentScreen = kind;
           currentQuestionId = data.question_id ?? null;
+          window.scrollTo(0, 0);
           if (data.block_id) currentBlockId = data.block_id;
           activeTrialHooks = null;
           resetScreenTiming();
@@ -1012,7 +1081,7 @@
             if (done || terminal || t !== token) return;
             done = true;
             activeTrialHooks = null;
-            count++;
+            if (!isPractice) count++;
             progress();
             const timing = getScreenTimingSnapshot();
             currentScreen = null;
@@ -1022,6 +1091,335 @@
         }
       });
     }
+
+
+    function addVideo(block, item, isPractice = false) {
+      const mocked = isPractice ? practiceMock : isItemMocked(item);
+      const cueConfig = isPractice ? practiceCueConfig(mocked) : cfg.evaluationCue;
+      const cuePlan = Cue.plan(cueConfig, item, mocked && !isPractice);
+      const info = { ...item, is_practice: isPractice };
+      const nextLabel = isPractice ? 'Continue to study' : 'Continue to questions';
+      add('video', `<section class="screen">
+        <p class="block-position">${isPractice ? 'Practice' : `Block ${block.block_position} of ${plan.length}`}</p>
+        <h2>${isPractice ? 'Practice video' : `Video ${item.within_block_order} of ${block.items.length}`}</h2>
+        ${item.situation ? `<h3>Situation</h3><p>${esc(item.situation)}</p>` : ''}
+        ${item.request ? `<h3>Your request</h3><p>${esc(item.request)}</p>` : ''}
+        <div id="audio-notice" class="audio-notice"><span aria-hidden="true">🔊</span> Please make sure your audio is enabled and your volume is set to a comfortable level.</div>
+        <div class="video-wrapper">
+          ${mocked ? '<div class="mock" style="min-height:120px">DEV MOCK VIDEO — simulated playback</div>' : '<video id="stimulus-video" tabindex="-1" oncontextmenu="return false" playsinline preload="auto" disablepictureinpicture disableremoteplayback></video>'}
+          ${cuePlan.evaluation_cue_enabled ? `<span id="evaluation-cue" hidden>${esc(cuePlan.evaluation_cue_text)}</span>` : ''}
+        </div>
+        <p id="vstatus" class="subtle" aria-live="polite"></p>
+        ${renderFooter(`<button id="play" type="button">Play video</button>${!isPractice && item.within_block_order > 1 ? breakButton : ''}
+          <div class="video-actions" hidden><button id="replay" class="secondary" type="button" disabled>Replay video</button><button id="video-next" type="button" disabled>${nextLabel}</button></div>`)}
+      </section>`, (el, done, t) => {
+        const state = {
+          ...info, ...cuePlan, mocked_video: mocked, playback_count: 0, video_play_count: 0,
+          video_replay_count: 0, video_replay_completed_count: 0, video_total_watch_time_ms: 0,
+          video_first_play_start_time: null, video_first_play_end_time: null, video_last_play_end_time: null,
+          video_to_question_transition_time: null, video_post_play_decision_time_ms: null,
+          video_playbacks: [], video_restart_count: 0, stall_count: 0, video_completed: false
+        };
+        const row = current = isPractice ? Object.assign(practice, state, { practice_started: true }) : {
+          ...meta, ...state, block_order: order.join(' > '), answered_count: 0,
+          expected_question_count: Q[item.signal_stage].length, trial_completed: false, ranking_completed: false,
+          trial_active_rt_ms: 0, trial_distraction_duration_ms: 0, trial_warning_duration_ms: 0
+        };
+        if (!isPractice) {
+          delete row.device;
+          delete row.filenames;
+          delete row.attention_policy;
+          delete row.mocked_video_ids;
+          rows.push(row);
+        }
+
+        const video = mocked ? mockVideo(isPractice ? 3 : 0.26) : el.querySelector('#stimulus-video');
+        if (!mocked) {
+          activeVideo = video;
+          video.muted = false;
+          video.src = urls.get(item.video_id) || item.video_file;
+        }
+        const play = el.querySelector('#play');
+        const replay = el.querySelector('#replay');
+        const next = el.querySelector('#video-next');
+        const actions = el.querySelector('.video-actions');
+        const notice = el.querySelector('#audio-notice');
+        const message = el.querySelector('#vstatus');
+        const pause = !isPractice && item.within_block_order > 1 ? offerBreak(el) : null;
+        let watchdog, attempt, wantsReplay = false, canAdvance = false, resuming = false;
+        let lastPosition = 0, lastEndMs = null, internalSeek = false, modalPaused = false;
+        const entered = ts();
+        const blocked = () => terminal || t !== token || stopModalOpen || warningModalOpen;
+        const cue = cuePlan.evaluation_cue_enabled ? Cue.attach(video, el.querySelector('#evaluation-cue'), row, ts, (visible, videoSec, elapsedMs) => {
+          const event = { visible, video_time_sec: videoSec, elapsed_ms: elapsedMs, playback_count: row.video_play_count };
+          if (isPractice) practice.practice_cue_events.push(event);
+          log(visible ? 'evaluation_cue_shown' : 'evaluation_cue_hidden', event);
+        }) : null;
+
+        function armWatchdog() {
+          clearTimeout(watchdog);
+          if (mocked) return;
+          watchdog = setTimeout(() => halt('technical_error', 'playback_timeout'), cfg.playbackTimeoutMs);
+        }
+        function sample() {
+          const position = video.currentTime;
+          if (attempt && !internalSeek && !video.seeking && position > lastPosition) {
+            const delta = Math.round(position * 1000) - Math.round(lastPosition * 1000);
+            attempt.watch_ms += delta;
+            row.video_total_watch_time_ms += delta;
+          }
+          lastPosition = position;
+        }
+        function recordAttemptEnd(outcome) {
+          if (!attempt) return;
+          sample();
+          attempt.outcome = outcome;
+          attempt.end_time = new Date().toISOString();
+          log('video_playback_ended', { playback_count: row.video_play_count, outcome });
+          attempt = null;
+        }
+        function pauseAndReset() {
+          cue?.hide();
+          video.pause();
+          if (video.currentTime !== 0) {
+            internalSeek = !mocked;
+            video.currentTime = 0;
+          }
+          lastPosition = 0;
+        }
+        async function start(replaying) {
+          if (blocked() || (replaying && !canAdvance)) return;
+          if (!resuming) wantsReplay = replaying;
+          canAdvance = false;
+          replay.disabled = next.disabled = true;
+          play.disabled = true;
+          if (pause) pause.hidden = true;
+          if (replaying) pauseAndReset();
+          armWatchdog();
+          try {
+            await video.play();
+          } catch (error) {
+            if (terminal || t !== token) return;
+            clearTimeout(watchdog);
+            log('video_play_failed', { message: String(error) });
+            play.hidden = play.disabled = false;
+            play.textContent = 'Resume video';
+            resuming = true;
+            message.textContent = 'Playback could not start. Try again.';
+          }
+        }
+
+        const handlers = {
+          loadedmetadata: () => {
+            if (!Number.isFinite(video.duration)) return;
+            row.video_duration_s = video.duration;
+            if (row.evaluation_cue_enabled) row.evaluation_cue_planned_end_sec ??= video.duration;
+            if (isPractice && cuePlan.evaluation_cue_enabled &&
+                (video.duration <= cuePlan.evaluation_cue_planned_start_sec || video.duration < cuePlan.evaluation_cue_planned_end_sec)) {
+              halt('technical_error', 'practice_cue_outside_video');
+            }
+          },
+          playing: () => {
+            if (blocked() || modalPaused) { video.pause(); return; }
+            if (!attempt) {
+              const startTime = new Date().toISOString();
+              row.video_play_count++;
+              row.playback_count = row.video_play_count;
+              if (wantsReplay) row.video_replay_count++;
+              row.video_first_play_start_time ??= startTime;
+              row.video_start_ms ??= ts();
+              attempt = { play_number: row.video_play_count, replay: wantsReplay, start_time: startTime, watch_ms: 0 };
+              row.video_playbacks.push(attempt);
+              if (isPractice) {
+                practice.practice_play_count = row.video_play_count;
+                practice.practice_replay_count = row.video_replay_count;
+              }
+              log(wantsReplay ? 'video_replay_started' : 'video_started', { playback_count: row.video_play_count });
+            }
+            resuming = false;
+            notice.hidden = true;
+            play.hidden = true;
+            message.textContent = 'Video playing…';
+            armWatchdog();
+          },
+          timeupdate: () => {
+            if (attempt && video.currentTime > lastPosition && !modalPaused && !video.ended) armWatchdog();
+            sample();
+          },
+          waiting: () => { if (attempt && !modalPaused) { row.stall_count++; log('video_waiting'); } },
+          seeking: () => { if (!internalSeek && attempt && !terminal) halt('technical_error', 'unexpected_video_seek'); },
+          seeked: () => { internalSeek = false; lastPosition = video.currentTime; },
+          ratechange: () => { if (video.playbackRate !== 1) video.playbackRate = 1; },
+          error: () => { if (!terminal && t === token) halt('technical_error', 'video_error'); },
+          ended: () => {
+            if (!attempt || terminal || t !== token) return;
+            clearTimeout(watchdog);
+            cue?.hide();
+            if (attempt.replay) row.video_replay_completed_count++;
+            recordAttemptEnd('completed');
+            lastEndMs = ts();
+            row.video_end_ms = lastEndMs;
+            row.video_last_play_end_time = new Date().toISOString();
+            row.video_first_play_end_time ??= row.video_last_play_end_time;
+            row.video_completed = true;
+            canAdvance = true;
+            actions.hidden = false;
+            replay.disabled = next.disabled = false;
+            message.textContent = 'Video completed. You may replay the video or continue to the questions.';
+            if (isPractice) message.textContent = 'Video completed. You may replay the video or continue to the study.';
+            log('video_completed', { playback_count: row.video_play_count });
+          }
+        };
+        for (const [event, handler] of Object.entries(handlers)) video.addEventListener(event, handler);
+        cleanup = () => {
+          clearTimeout(watchdog);
+          cue?.dispose();
+          recordAttemptEnd('interrupted');
+          if (isPractice) practice.practice_duration_ms = ts() - entered;
+          for (const [event, handler] of Object.entries(handlers)) video.removeEventListener(event, handler);
+          if (mocked) video.pause();
+        };
+        activeTrialHooks = {
+          pauseForModal: () => { modalPaused = true; clearTimeout(watchdog); if (attempt) video.pause(); },
+          resumeAfterStopCancel: () => {
+            modalPaused = false;
+            if (!video.ended && (attempt || (!play.hidden && play.disabled && !canAdvance))) {
+              resuming = true;
+              void start(false);
+            }
+          },
+          resetAfterWarning: () => {
+            modalPaused = false;
+            if (!attempt || !attnCfg.restartVideoAfterWarning) return;
+            recordAttemptEnd('attention_restart');
+            pauseAndReset();
+            wantsReplay = false;
+            row.video_restart_count++;
+            row.video_restart_reason = 'attention_warning';
+            play.hidden = play.disabled = false;
+            play.textContent = 'Play video';
+            resuming = true;
+            message.textContent = 'Please watch the video again from the beginning.';
+            log('video_restarted_after_warning', { playback_count: row.video_play_count });
+          }
+        };
+        play.onclick = () => { void start(false); };
+        replay.onclick = () => { void start(true); };
+        next.onclick = () => {
+          if (!canAdvance || blocked()) return;
+          row.video_to_question_transition_time = isPractice ? null : new Date().toISOString();
+          row.video_post_play_decision_time_ms = ts() - lastEndMs;
+          if (isPractice) practice.practice_completed = true;
+          log(isPractice ? 'practice_completed' : 'video_to_questions');
+          stopMedia();
+          done(row);
+        };
+        el.querySelector('#stop-study-btn').onclick = openStopConfirmation;
+        log(isPractice ? 'practice_started' : 'video_ready', { mocked_video: mocked });
+      }, info, isPractice);
+    }
+
+    function addQuestionnaire(block, item) {
+      const questions = Q[item.signal_stage];
+      const html = questions.map((q, i) => {
+        const name = `response-${i}`;
+        const choices = q.type === 'likert' ? (q.scaleType === 'confidence' ? Q.confidenceScale : Q.scale)
+          .map((label, index) => [index + 1, label]) : q.options;
+        const input = q.type === 'text'
+          ? `<textarea name="${name}" rows="5" aria-label="${esc(q.text)}" required placeholder="Please describe your interpretation in your own words."></textarea>`
+          : `<div class="${q.type === 'likert' ? 'likert' : ''}">${choices.map(([value, label]) =>
+            `<label class="choice">${q.type === 'likert' ? `<span class="number">${value}</span>` : ''}<input type="radio" name="${name}" value="${esc(value)}" required>${esc(label)}</label>`
+          ).join('')}</div>`;
+        const other = D.hasOtherOption(q) ? `<div class="question-other" hidden><label>Please specify: <input name="other-${i}" type="text" disabled></label></div>` : '';
+        return `<fieldset class="video-question"><legend>${i + 1}. ${esc(q.text)}</legend>${input}${other}</fieldset>`;
+      }).join('');
+
+      add('question', `<section class="screen"><h2>Questions about this video</h2><form id="answerForm">
+        ${html}<p id="answer-progress" aria-live="polite">0 of ${questions.length} questions answered</p>
+        ${renderFooter(`<button type="submit" id="submit-questions" disabled>${item.within_block_order === block.items.length ? 'Continue to ranking' : 'Next video'}</button>`)}
+        </form></section>`, (el, done) => {
+        const form = el.querySelector('#answerForm');
+        const fieldsets = [...form.querySelectorAll('.video-question')];
+        const edits = questions.map(() => ({ first: null, last: null, changes: 0, order: null, previous: null }));
+        let order = 0;
+        current.questionnaire_start_time = new Date().toISOString();
+        const read = i => {
+          const q = questions[i];
+          const fieldset = fieldsets[i];
+          const value = q.type === 'text' ? fieldset.querySelector('textarea').value.trim() : fieldset.querySelector('input:checked')?.value;
+          const other = value === 'other' ? fieldset.querySelector('input[type=text]').value.trim() : null;
+          return { value: q.type === 'likert' && value ? Number(value) : value || null, other };
+        };
+        const completeResponse = ({ value, other }) => value !== null && (value !== 'other' || Boolean(other));
+        const update = () => {
+          const answered = questions.map((_, i) => read(i)).filter(completeResponse).length;
+          form.querySelector('#answer-progress').textContent = `${answered} of ${questions.length} questions answered`;
+          form.querySelector('#submit-questions').disabled = answered !== questions.length;
+        };
+        fieldsets.forEach((fieldset, i) => {
+          fieldset.addEventListener('input', () => {
+            const otherField = fieldset.querySelector('.question-other');
+            if (otherField) {
+              const other = fieldset.querySelector('input:checked')?.value === 'other';
+              otherField.hidden = !other;
+              otherField.querySelector('input').disabled = !other;
+              if (!other) otherField.querySelector('input').value = '';
+            }
+            const response = read(i);
+            const edit = edits[i];
+            const key = JSON.stringify(response);
+            if (key !== edit.previous && completeResponse(response)) {
+              const elapsed = getScreenTimingSnapshot().raw_rt_ms;
+              if (edit.first === null) { edit.first = elapsed; edit.order = ++order; }
+              else edit.changes++;
+              edit.last = elapsed;
+            }
+            edit.previous = key;
+            update();
+          });
+        });
+        form.querySelector('#stop-study-btn').onclick = openStopConfirmation;
+        form.onsubmit = event => {
+          event.preventDefault();
+          if (terminal || stopModalOpen || warningModalOpen) return;
+          const responses = questions.map((_, i) => read(i));
+          if (!responses.every(completeResponse)) return;
+          const timing = getScreenTimingSnapshot();
+          current.questionnaire_submit_time = new Date().toISOString();
+          current.questionnaire_total_rt_ms = timing.raw_rt_ms;
+          current.trial_active_rt_ms = timing.active_rt_ms;
+          current.trial_distraction_duration_ms = timing.distraction_duration_ms;
+          current.trial_warning_duration_ms = timing.warning_duration_ms;
+          current.answered_count = questions.length;
+          current.trial_completed = true;
+          const itemRecords = responses.map(({ value, other }, i) => {
+            const q = questions[i];
+            const edit = edits[i];
+            current[q.field] = value;
+            if (D.hasOtherOption(q)) current[D.getOtherFieldName(q)] = other;
+            current[`q${i + 1}_rt_ms`] = edit.last;
+            if (q.skipWhen?.rtField) {
+              current[q.skipWhen.rtField] = edit.last;
+              current[q.skipWhen.skippedFlagField] = false;
+              current[q.skipWhen.skipReasonField] = '';
+            }
+            const itemData = {
+              question_id: q.id, field: q.field, response: value, other, skipped: false, skip_reason: null,
+              rt_ms: edit.last, active_rt_ms: null, distraction_duration_ms: null, warning_duration_ms: null,
+              elapsed_ms: ts(), item_first_response_rt_ms: edit.first, item_last_response_rt_ms: edit.last,
+              item_response_change_count: edit.changes, item_final_response: value, item_response_order: edit.order
+            };
+            for (const [key, value] of Object.entries(itemData)) if (key.startsWith('item_')) current[`q${i + 1}_${key}`] = value;
+            return itemData;
+          });
+          answers.push(...itemRecords.map(record => ({ ...item, ...record })));
+          log('video_trial_complete', { answered_count: questions.length });
+          if (!store()) { halt('technical_error', 'local_storage_failure'); return; }
+          done({ questionnaire_total_rt_ms: timing.raw_rt_ms, item_responses: itemRecords });
+        };
+      }, item);
+    }
+
 
     for (const block of plan) {
       add(
@@ -1041,6 +1439,48 @@
         },
         { block_id: block.block_id }
       );
+
+      if (cfg.practice.enabled && block.block_position === 2) {
+        add('practice_intro', `<section class="screen"><h2>Practice trial</h2>${UI.paragraphs(copy.practice.intro)}
+          ${renderFooter('<button id="practice-start" type="button">Start practice</button>')}
+          <p id="practice-status" role="status"></p></section>`, (el, done, t) => {
+          const button = el.querySelector('#practice-start');
+          el.querySelector('#stop-study-btn').onclick = openStopConfirmation;
+          button.onclick = async () => {
+            if (practiceMock) { done(); return; }
+            button.disabled = true;
+            const controller = new AbortController();
+            aborter = controller;
+            const timer = setTimeout(() => controller.abort(), cfg.preloadTimeoutMs);
+            let finishAfterStopCancel = false;
+            activeTrialHooks = { resumeAfterStopCancel: () => { if (finishAfterStopCancel) done(); } };
+            try {
+              const response = await fetch(practiceItem.video_file, { signal: controller.signal });
+              if (!response.ok) throw new Error('Practice download failed');
+              const blob = await response.blob();
+              if (!blob.size || blob.type.includes('text/html')) throw new Error('Invalid practice video');
+              if (terminal || t !== token) return;
+              urls.set(practiceItem.video_id, URL.createObjectURL(blob));
+              if (stopModalOpen) finishAfterStopCancel = true;
+              else done();
+            } catch {
+              if (!terminal && t === token) {
+                el.querySelector('#practice-status').textContent = 'The practice video could not load. Try again.';
+                button.disabled = false;
+              }
+            } finally {
+              clearTimeout(timer);
+              if (aborter === controller) aborter = null;
+            }
+          };
+        }, { is_practice: true }, true);
+        addVideo(block, practiceItem, true);
+        add('practice_complete', `<section class="screen"><h2>Practice complete</h2>${UI.paragraphs(copy.practice.complete)}
+          ${renderFooter('<button id="practice-next" type="button">Start block videos</button>')}</section>`, (el, done) => {
+          el.querySelector('#practice-next').onclick = () => done();
+          el.querySelector('#stop-study-btn').onclick = openStopConfirmation;
+        }, { is_practice: true }, true);
+      }
 
       add(
         'preload',
@@ -1114,572 +1554,10 @@
       );
 
       for (const item of block.items) {
-        const info = { ...item };
-        const stageQuestions = Q[item.signal_stage];
-        const cuePlan = Cue.plan(cfg.evaluationCue, item, isItemMocked(item));
-
-        // Video presentation trial
-        add(
-          'video',
-          `<section class="screen"><p class="block-position">Block ${block.block_position} of ${plan.length}</p>
-            <h2>Video ${item.within_block_order} of ${block.items.length}</h2>
-            ${item.situation ? `<h3>Situation</h3><p>${esc(item.situation)}</p>` : ''}
-            ${item.request ? `<h3>Your request</h3><p>${esc(item.request)}</p>` : ''}
-            <p>Watch the entire video before answering the questions.</p>
-            ${cuePlan.evaluation_cue_enabled ? `<div class="evaluation-cue-slot"><span id="evaluation-cue" hidden>${esc(cuePlan.evaluation_cue_text)}</span></div>` : ''}
-            ${isItemMocked(item) ? '<div class="mock">DEV MOCK VIDEO — playback simulated for automated/missing-video testing only</div>' : '<video id="stimulus-video" tabindex="-1" oncontextmenu="return false" playsinline preload="auto" disablepictureinpicture disableremoteplayback></video>'}
-            <p id="vstatus" class="subtle" aria-live="polite"></p>
-            ${renderFooter(`<button id="play" type="button">Play video</button>${item.within_block_order > 1 ? breakButton : ''}`)}
-          </section>`,
-          (el, done, t) => {
-            const mocked = isItemMocked(item);
-            current = {
-              ...meta,
-              ...info,
-              ...cuePlan,
-              mocked_video: mocked,
-              block_order: order.join(' > '),
-              storage_mode: runtime.mode,
-              termination_reason: '',
-              video_completed: false,
-              playback_count: 0,
-              video_restart_count: 0,
-              video_restart_reason: '',
-              stall_count: 0,
-              answered_count: 0,
-              expected_question_count: stageQuestions.length,
-              trial_completed: false,
-              trial_active_rt_ms: 0,
-              trial_distraction_duration_ms: 0,
-              trial_warning_duration_ms: 0,
-              ranking_completed: false,
-              visibility_change_count: hiddenCount,
-              focus_loss_count: blurCount,
-              distraction_episode_count: attn.episodeCount,
-              attention_warning_count: attn.warningCount,
-              attention_violation_terminated: attn.terminated,
-              technical_error: false,
-              completion_status: status,
-              exclusion_review: ''
-            };
-            delete current.device;
-            delete current.filenames;
-            delete current.attention_policy;
-            delete current.mocked_video_ids;
-            rows.push(current);
-            log('video_ready', { mocked_video: mocked });
-
-            const playBtn = el.querySelector('#play');
-            if (item.within_block_order > 1) {
-              const pause = offerBreak(el);
-              playBtn.addEventListener('click', () => { pause.hidden = true; }, { once: true });
-            }
-            const vstatus = el.querySelector('#vstatus');
-            el.querySelector('#stop-study-btn').onclick = () => openStopConfirmation();
-
-            let timer = null;
-            let started = false;
-            let endedHandled = false;
-            let pausedByModal = false;
-            let wasPlayingBeforeStop = false;
-            let lastTime = 0;
-
-            function finishVideo() {
-              if (endedHandled || terminal || t !== token || stopModalOpen || warningModalOpen) return;
-              endedHandled = true;
-              current.video_completed = true;
-              current.video_end_ms = ts();
-              if (activeVideo && Number.isFinite(activeVideo.duration)) {
-                current.video_duration_s = Number(activeVideo.duration.toFixed(3));
-              }
-              log('video_completed', {
-                playback_count: current.playback_count,
-                video_restart_count: current.video_restart_count,
-                video_duration_s: current.video_duration_s ?? null
-              });
-              stopMedia();
-              done({
-                video_completed: true,
-                mocked_video: mocked,
-                playback_count: current.playback_count,
-                video_restart_count: current.video_restart_count,
-                video_duration_s: current.video_duration_s ?? null,
-                video_start_ms: current.video_start_ms ?? null,
-                video_end_ms: current.video_end_ms ?? null,
-                stall_count: current.stall_count
-              });
-            }
-
-            if (mocked) {
-              let mockRemainingMs = 260;
-              let mockStartedAt = 0;
-
-              function startMockPlayback() {
-                clearTimeout(timer);
-                mockStartedAt = performance.now();
-                playBtn.disabled = true;
-                vstatus.textContent = 'Video playing…';
-                timer = setTimeout(() => {
-                  if (!pausedByModal && !terminal && t === token) finishVideo();
-                }, mockRemainingMs);
-              }
-
-              playBtn.onclick = () => {
-                if (terminal || stopModalOpen || warningModalOpen) return;
-                if (!started) {
-                  started = true;
-                  current.playback_count++;
-                  current.video_start_ms = ts();
-                  log('video_started', { mocked_video: true, playback_count: current.playback_count });
-                }
-                mockRemainingMs = 260;
-                startMockPlayback();
-              };
-
-              activeTrialHooks = {
-                pauseForModal: reason => {
-                  clearTimeout(timer);
-                  pausedByModal = true;
-                  wasPlayingBeforeStop = started && !endedHandled;
-                  if (wasPlayingBeforeStop && mockStartedAt) {
-                    const elapsed = performance.now() - mockStartedAt;
-                    mockRemainingMs = Math.max(80, mockRemainingMs - elapsed);
-                  }
-                  if (reason === 'attention_warning') {
-                    vstatus.textContent = 'Video paused because you left the study window.';
-                  }
-                },
-                resumeAfterStopCancel: () => {
-                  pausedByModal = false;
-                  if (wasPlayingBeforeStop && !endedHandled && !terminal) {
-                    startMockPlayback();
-                  }
-                },
-                resetAfterWarning: () => {
-                  pausedByModal = false;
-                  if (endedHandled || terminal) return;
-                  if (attnCfg.restartVideoAfterWarning) {
-                    clearTimeout(timer);
-                    started = false;
-                    mockRemainingMs = 260;
-                    current.video_restart_count++;
-                    current.video_restart_reason = 'attention_warning';
-                    log('video_restarted_after_warning', { video_restart_count: current.video_restart_count });
-                    playBtn.disabled = false;
-                    playBtn.textContent = 'Play video';
-                    vstatus.textContent = 'Please click Play video to watch this video from the beginning.';
-                  }
-                }
-              };
-
-              cleanup = () => clearTimeout(timer);
-              return;
-            }
-
-            // Real HTML5 <video> playback
-            const v = el.querySelector('#stimulus-video');
-            activeVideo = v;
-            v.src = urls.get(item.video_id) || item.video_file;
-            v.controls = false;
-            v.muted = false;
-            v.playbackRate = 1;
-
-            const armWatchdog = () => {
-              clearTimeout(timer);
-              if (pausedByModal || terminal || endedHandled) return;
-              timer = setTimeout(() => {
-                if (!terminal && !pausedByModal && !endedHandled) {
-                  current.video_error = 'playback_timeout';
-                  log('technical_error', { subtype: 'video_error', error: 'playback_timeout' });
-                  halt('technical_error', 'playback_timeout');
-                }
-              }, cfg.playbackTimeoutMs);
-            };
-
-            const onMediaError = () => {
-              if (!terminal && !endedHandled) {
-                const code = v.error?.code ?? null;
-                const message = v.error?.message ?? '';
-                current.video_error = code ? `media_error_${code}` : 'media_error';
-                log('technical_error', { subtype: 'video_error', code, message });
-                halt('technical_error', 'video_error');
-              }
-            };
-
-            let internalResetting = false;
-
-            const handlers = {
-              loadedmetadata: () => {
-                if (Number.isFinite(v.duration)) {
-                  current.video_duration_s = Number(v.duration.toFixed(3));
-                  current.evaluation_cue_planned_end_sec ??= v.duration;
-                }
-              },
-              playing: () => {
-                if (pausedByModal || stopModalOpen || warningModalOpen) {
-                  v.pause();
-                  return;
-                }
-                if (!started) {
-                  started = true;
-                  current.playback_count++;
-                  current.video_start_ms = ts();
-                  log('video_started', { playback_count: current.playback_count });
-                } else {
-                  log('video_resumed');
-                }
-                vstatus.textContent = 'Video playing…';
-                armWatchdog();
-              },
-              timeupdate: () => {
-                if (v.currentTime > lastTime) {
-                  lastTime = v.currentTime;
-                  armWatchdog();
-                }
-              },
-              waiting: () => {
-                if (!pausedByModal) {
-                  current.stall_count++;
-                  log('video_waiting');
-                }
-              },
-              stalled: () => {
-                if (!pausedByModal) {
-                  current.stall_count++;
-                  log('video_stalled');
-                }
-              },
-              ended: () => {
-                if (!started || pausedByModal || stopModalOpen || warningModalOpen) return;
-                finishVideo();
-              },
-              error: onMediaError,
-              ratechange: () => {
-                if (v.playbackRate !== 1) v.playbackRate = 1;
-              },
-              seeking: () => {
-                if (internalResetting) return;
-                if (started && !terminal && !pausedByModal) {
-                  current.video_error = 'seek_detected';
-                  log('technical_error', { subtype: 'video_error', error: 'seek_detected' });
-                  halt('technical_error', 'unexpected_video_seek');
-                }
-              }
-            };
-
-            for (const [k, h] of Object.entries(handlers)) v.addEventListener(k, h);
-            const cue = cuePlan.evaluation_cue_enabled ? Cue.attach(v, el.querySelector('#evaluation-cue'), current, ts,
-              (visible, videoSec, elapsedMs) => log(visible ? 'evaluation_cue_shown' : 'evaluation_cue_hidden', {
-                video_time_sec: videoSec, cue_elapsed_ms: elapsedMs, playback_count: current.playback_count
-              })) : null;
-            cleanup = () => {
-              cue?.dispose();
-              clearTimeout(timer);
-              for (const [k, h] of Object.entries(handlers)) v.removeEventListener(k, h);
-            };
-
-            activeTrialHooks = {
-              pauseForModal: reason => {
-                pausedByModal = true;
-                clearTimeout(timer);
-                wasPlayingBeforeStop = !v.paused && !v.ended && started;
-                if (!v.paused) {
-                  try { v.pause(); } catch {}
-                }
-                if (reason === 'attention_warning') {
-                  vstatus.textContent = 'Video paused because you left the study window.';
-                } else if (wasPlayingBeforeStop) {
-                  vstatus.textContent = 'Video paused.';
-                }
-              },
-              resumeAfterStopCancel: async () => {
-                pausedByModal = false;
-                if (wasPlayingBeforeStop && !endedHandled && !terminal) {
-                  armWatchdog();
-                  try {
-                    await v.play();
-                  } catch {
-                    clearTimeout(timer);
-                    playBtn.disabled = false;
-                    playBtn.textContent = 'Resume video';
-                    vstatus.textContent = 'Click Resume video to continue watching.';
-                  }
-                }
-              },
-              resetAfterWarning: () => {
-                pausedByModal = false;
-                if (endedHandled || terminal) return;
-                if (attnCfg.restartVideoAfterWarning) {
-                  cue?.hide();
-                  clearTimeout(timer);
-                  internalResetting = true;
-                  try {
-                    v.pause();
-                    v.currentTime = 0;
-                  } catch {}
-                  setTimeout(() => { internalResetting = false; }, 100);
-                  started = false;
-                  lastTime = 0;
-                  current.video_restart_count++;
-                  current.video_restart_reason = 'attention_warning';
-                  log('video_restarted_after_warning', { video_restart_count: current.video_restart_count });
-                  playBtn.disabled = false;
-                  playBtn.textContent = 'Play video';
-                  vstatus.textContent = 'Please click Play video to watch this video from the beginning.';
-                }
-              }
-            };
-
-            playBtn.onclick = async () => {
-              if (terminal || stopModalOpen || warningModalOpen) return;
-              playBtn.disabled = true;
-              pausedByModal = false;
-              armWatchdog();
-              try {
-                await v.play();
-              } catch (e) {
-                clearTimeout(timer);
-                if (terminal || t !== token) return;
-                log('video_play_failed', { message: String(e) });
-                vstatus.textContent = 'Playback could not start. Click Play video to retry.';
-                playBtn.disabled = false;
-              }
-            };
-          },
-          info
-        );
-
-        // Question trials Q1..Q7 (with conditional skip for T2_Q4)
-        stageQuestions.forEach((q, i) => {
-          const isLastQuestion = i === stageQuestions.length - 1;
-          const otherField = D.getOtherFieldName(q);
-
-          const buildQuestionInput = () => {
-            if (q.type === 'text') {
-              return '<textarea id="response" rows="5" required placeholder="Please describe your interpretation in your own words."></textarea>';
-            }
-            if (q.type === 'choice') {
-              return `<fieldset>${q.options.map(([id, label]) => `<label class="choice"><input type="radio" name="response" value="${esc(id)}" required>${esc(label)}</label>`).join('')}</fieldset><div id="otherWrap" hidden><label for="other">Please specify:</label><input id="other" type="text" disabled></div>`;
-            }
-            if (q.scaleType === 'confidence') {
-              const anchors = Q.confidenceScale || ['Not at all confident', '', '', '', '', '', 'Extremely confident'];
-              return `<div class="confidence-anchors"><span>1 = ${esc(anchors[0])}</span><span>7 = ${esc(anchors[6])}</span></div><fieldset class="likert">${anchors.map((label, j) => `<label class="choice"><span class="number">${j + 1}</span><input type="radio" name="response" value="${j + 1}" required><span>${esc(label)}</span></label>`).join('')}</fieldset>`;
-            }
-            return `<fieldset class="likert">${Q.scale.map((label, j) => `<label class="choice"><span class="number">${j + 1}</span><input type="radio" name="response" value="${j + 1}" required><span>${esc(label)}</span></label>`).join('')}</fieldset>`;
-          };
-
-          const questionTrial = {
-            type: jsPsychHtmlButtonResponse,
-            choices: [],
-            stimulus: () => {
-              const skippedSoFar = current?.prediction_confidence_skipped ? 1 : 0;
-              const displayedTotal = current ? current.expected_question_count : stageQuestions.length;
-              const displayedNum = Math.min(displayedTotal, i + 1 - (i > 3 ? skippedSoFar : 0));
-              return `<section class="screen"><p class="subtle">Question ${displayedNum} of ${displayedTotal}</p><h2>${esc(q.text)}</h2><form id="answerForm">${buildQuestionInput()}<p id="qerr" class="error" role="alert"></p>${renderFooter('<button type="submit">Continue</button>')}</form></section>`;
-            },
-            data: { screen_type: 'question', ...info, question_id: q.id, field: q.field },
-            on_load: () => {
-              if (terminal) return;
-              const el = jsPsych.getDisplayElement();
-              currentScreen = 'question';
-              currentQuestionId = q.id;
-              currentBlockId = block.block_id;
-              activeTrialHooks = null;
-              resetScreenTiming();
-
-              log('question_presented', { question_id: q.id, field: q.field });
-
-              const form = el.querySelector('#answerForm');
-              const qerr = el.querySelector('#qerr');
-              el.querySelector('#stop-study-btn').onclick = () => openStopConfirmation();
-
-              let done = false;
-              const t = ++token;
-              const complete = (extra = {}) => {
-                if (done || terminal || t !== token) return;
-                done = true;
-                activeTrialHooks = null;
-                count++;
-                progress();
-                currentScreen = null;
-                jsPsych.finishTrial(extra);
-              };
-
-              if (q.type === 'text') {
-                const ta = el.querySelector('#response');
-                ta.addEventListener('input', () => {
-                  ta.setCustomValidity('');
-                  qerr.textContent = '';
-                });
-              }
-
-              if (q.type === 'choice') {
-                const otherInput = el.querySelector('#other');
-                const otherWrap = el.querySelector('#otherWrap');
-                if (otherInput) {
-                  otherInput.addEventListener('input', () => {
-                    otherInput.setCustomValidity('');
-                    qerr.textContent = '';
-                  });
-                }
-                form.addEventListener('change', () => {
-                  qerr.textContent = '';
-                  const isOther = form.querySelector('[name=response]:checked')?.value === 'other';
-                  if (otherWrap) otherWrap.hidden = !isOther;
-                  if (otherInput) {
-                    otherInput.disabled = !isOther;
-                    otherInput.required = isOther;
-                    otherInput.setCustomValidity('');
-                    if (isOther) otherInput.focus();
-                  }
-                });
-              }
-
-              form.onsubmit = e => {
-                e.preventDefault();
-                if (terminal || stopModalOpen || warningModalOpen) return;
-                qerr.textContent = '';
-
-                let value;
-                if (q.type === 'text') {
-                  const ta = el.querySelector('#response');
-                  value = ta.value.trim();
-                  if (!value) {
-                    ta.setCustomValidity('Please enter your response.');
-                    ta.reportValidity();
-                    qerr.textContent = 'Please enter your response before continuing.';
-                    return;
-                  }
-                } else {
-                  value = form.querySelector('[name=response]:checked')?.value;
-                  if (!value) {
-                    form.reportValidity();
-                    return;
-                  }
-                }
-
-                if (q.type === 'likert') value = Number(value);
-
-                let other = null;
-                if (value === 'other') {
-                  const otherInput = el.querySelector('#other');
-                  other = otherInput.value.trim();
-                  if (!other) {
-                    otherInput.setCustomValidity('Please specify your response.');
-                    otherInput.reportValidity();
-                    otherInput.focus();
-                    qerr.textContent = 'Please specify your response for "Other".';
-                    return;
-                  }
-                }
-
-                const timing = getScreenTimingSnapshot();
-                current[q.field] = value;
-                // Section 6: Ensure non-Other selection never retains stale Other text
-                if (q.type === 'choice' && otherField) {
-                  current[otherField] = value === 'other' ? other : null;
-                }
-                current[`q${i + 1}_rt_ms`] = timing.raw_rt_ms;
-                if (q.skipWhen?.rtField) {
-                  current[q.skipWhen.rtField] = timing.raw_rt_ms;
-                  current[q.skipWhen.skippedFlagField] = false;
-                  current[q.skipWhen.skipReasonField] = '';
-                }
-                current.trial_active_rt_ms += timing.active_rt_ms;
-                current.trial_distraction_duration_ms += timing.distraction_duration_ms;
-                current.trial_warning_duration_ms += timing.warning_duration_ms;
-                current.answered_count++;
-                if (isLastQuestion) current.trial_completed = true;
-
-                answers.push({
-                  ...info,
-                  question_id: q.id,
-                  field: q.field,
-                  response: value,
-                  other: value === 'other' ? other : null,
-                  skipped: false,
-                  skip_reason: null,
-                  rt_ms: timing.raw_rt_ms,
-                  active_rt_ms: timing.active_rt_ms,
-                  distraction_duration_ms: timing.distraction_duration_ms,
-                  warning_duration_ms: timing.warning_duration_ms,
-                  elapsed_ms: ts()
-                });
-
-                log('question_answered', {
-                  question_id: q.id,
-                  field: q.field,
-                  rt_ms: timing.raw_rt_ms,
-                  active_rt_ms: timing.active_rt_ms
-                });
-                if (isLastQuestion) log('video_trial_complete');
-                if (!store()) {
-                  halt('technical_error', 'local_storage_failure');
-                  return;
-                }
-                complete({
-                  question_id: q.id,
-                  field: q.field,
-                  response: value,
-                  other: value === 'other' ? other : null,
-                  skipped: false,
-                  rt: timing.raw_rt_ms,
-                  rt_ms: timing.raw_rt_ms,
-                  active_rt_ms: timing.active_rt_ms,
-                  distraction_duration_ms: timing.distraction_duration_ms,
-                  warning_duration_ms: timing.warning_duration_ms,
-                  elapsed_ms: ts(),
-                  answered_count: current.answered_count,
-                  trial_completed: current.trial_completed
-                });
-              };
-            }
-          };
-
-          if (q.skipWhen) {
-            timeline.push({
-              timeline: [questionTrial],
-              conditional_function: () => {
-                if (terminal) return false;
-                if (current && current[q.skipWhen.field] === q.skipWhen.value) {
-                  current[q.field] = null;
-                  current[`q${i + 1}_rt_ms`] = null;
-                  if (q.skipWhen.rtField) current[q.skipWhen.rtField] = null;
-                  if (q.skipWhen.skippedFlagField) current[q.skipWhen.skippedFlagField] = true;
-                  if (q.skipWhen.skipReasonField) current[q.skipWhen.skipReasonField] = q.skipWhen.reason;
-                  current.expected_question_count = Math.max(1, current.expected_question_count - 1);
-
-                  answers.push({
-                    ...info,
-                    question_id: q.id,
-                    field: q.field,
-                    response: null,
-                    other: null,
-                    skipped: true,
-                    skip_reason: q.skipWhen.reason,
-                    rt_ms: null,
-                    active_rt_ms: null,
-                    distraction_duration_ms: 0,
-                    warning_duration_ms: 0,
-                    elapsed_ms: ts()
-                  });
-                  log('question_skipped', { question_id: q.id, field: q.field, skip_reason: q.skipWhen.reason });
-                  // Advance progress counter for the skipped slot so progress stays monotonic and reaches 100%
-                  count++;
-                  progress();
-                  store();
-                  return false;
-                }
-                return true;
-              }
-            });
-          } else {
-            timeline.push(questionTrial);
-          }
-        });
+        addVideo(block, item);
+        addQuestionnaire(block, item);
       }
 
-      // Block preference ranking evaluation (Section 9: T1-R1, T2-R1, T2-R2)
       const rankMeta = Q.rankings?.[block.block_id];
       if (rankMeta) {
         const candidates = D.makeRankingCandidates(block.items);
@@ -1974,7 +1852,7 @@
     main.innerHTML = '';
 
     const studyTimeline = buildStudyTimeline();
-    total = PRE_TASK_STEPS + studyTimeline.length;
+    total = PRE_TASK_STEPS + studyTimeline.filter(trial => !trial.data.is_practice).length;
     progress();
 
     const extensions = [];
@@ -2348,9 +2226,11 @@
   async function checkVideoAssetsAndBoot() {
     document.getElementById('startup')?.remove();
 
+    if (cfg.practice.enabled && !(await preparePractice())) return;
+
     if (runtime.mockAll) {
       meta.mocked_video_ids = stimuli.map(s => s.video_id);
-      total = PRE_TASK_STEPS + plan.length * 2 + stimuli.length + evalTotals.maxVideoQuestions + evalTotals.rankingCount;
+      total = PRE_TASK_STEPS + plan.length * 2 + stimuli.length * 2 + evalTotals.rankingCount;
       showWelcome();
       return;
     }
@@ -2403,7 +2283,7 @@
       return;
     }
 
-    total = PRE_TASK_STEPS + plan.length * 2 + stimuli.length + evalTotals.maxVideoQuestions + evalTotals.rankingCount;
+    total = PRE_TASK_STEPS + plan.length * 2 + stimuli.length * 2 + evalTotals.rankingCount;
     showWelcome();
   }
 

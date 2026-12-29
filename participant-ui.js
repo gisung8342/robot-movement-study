@@ -27,11 +27,11 @@
       <h1 id="information-title">${escape(info.title)}</h1><p class="study-title">${escape(info.studyTitle)}</p>
       ${testNotice}
       ${cards([['clock', `${documents.estimatedDurationMinutes} min`, 'Duration'], ['video', '15 videos', 'Study materials'], ['computer', 'Online', 'No VR required']])}
-      ${info.sections.map(({heading, body}) => `<section class="information-section"><h2>${escape(heading)}</h2>${body.map(line => {
+      ${info.sections.map(({heading, body}, index) => `<section class="information-section"><h2>${escape(heading)}</h2>${body.map(line => {
         if (Array.isArray(line)) return list(line.map(item => item === 'Duration: Approximately 34 minutes.'
           ? `Duration: Approximately ${documents.estimatedDurationMinutes} minutes.` : item));
         return `<p>${escape(line)}</p>`;
-      }).join('')}</section>`).join('')}
+      }).join('')}${index === 2 && window.PRETEST_CONFIG.practice.enabled ? `<p>${escape(copy.practice.summary)}</p>` : ''}</section>`).join('')}
       <p>${escape(copy.contact)}</p>
       <p class="print-controls subtle">To save a copy, select <strong>Save as PDF</strong> as the destination in your browser’s print dialog.</p>
       <div class="screen-footer print-controls"><div class="footer-primary">
@@ -67,6 +67,7 @@
     const instructions = copy.instructions;
     const icons = ['read', 'listen', 'video', 'answer'];
     return `<section class="screen"><h1>${escape(instructions.title)}</h1><p>${escape(instructions.intro)}</p>
+      ${window.PRETEST_CONFIG.practice.enabled ? `<p>${escape(copy.practice.summary)}</p>` : ''}
       ${cards([1, 2, 3].map(block => ['video', `Block ${block}`, '5 videos + Ranking']))}
       <h2>${escape(instructions.stepsHeading)}</h2><ol class="study-steps">${instructions.steps.map((step, index) =>
         `<li>${icon(icons[index])}<span>${escape(step)}</span></li>`).join('')}</ol>
@@ -79,9 +80,9 @@
     const steps = position === 1 ? ['Spoken request', 'Robot movement'] : ['Spoken request', 'First movement', 'Second movement'];
     return `<section class="screen"><p class="block-position">Block ${position} of ${total}</p><h1>${escape(block.title)}</h1>
       <p class="subtle">5 videos + Ranking</p>${paragraphs(block.body)}
-      ${window.PRETEST_CONFIG.evaluationCue.enabled ? paragraphs(copy.cueInstructions[position === 1 ? 'first' : 'second']
+      ${position > 1 && window.PRETEST_CONFIG.evaluationCue.enabled ? paragraphs(copy.cueInstructions.second
         .concat(copy.cueInstructions.explanation).map(line => line.replace('{label}', () => window.PRETEST_CONFIG.evaluationCue.text)))
-        : `<p>${position === 1 ? "Focus on the robot's movement after the request." : 'Focus your evaluation on the second robot movement.'}</p>`}
+        : `<p>${position === 1 ? "Please watch the robot's movement in each video and answer the questions based on your interpretation of that movement." : 'Focus your evaluation on the second robot movement.'}</p>`}
       <ol class="movement-timeline" aria-label="Video sequence">${steps.map((step, index) =>
         `<li${index === steps.length - 1 ? ' class="movement-focus"' : ''}><span>${escape(step)}</span>${index === steps.length - 1 ? '<small>Focus here</small>' : ''}</li>`).join('')}</ol>
       ${footer}</section>`;
