@@ -132,6 +132,8 @@ window.PRETEST_MATERIALS = {
     }
   ],
   "practice": {
+    "videoTitle": "Practice: Identifying the movement to evaluate",
+    "videoHint": "Familiarize yourself with the on-screen 'Movement to evaluate' label.",
     "intro": [
       "Before you begin the next block, you will watch a short practice video.",
       "In the following videos, the robot will perform two movements.",
@@ -145,6 +147,10 @@ window.PRETEST_MATERIALS = {
       "In the following videos, please evaluate only the movement marked 'Movement to evaluate.'"
     ],
     "summary": "You will also see one separate practice video before the first block with two robot movements."
+  },
+  "rankingReview": {
+    "names": "Use the movement names to recall the movements you evaluated. You may replay any video if you need a reminder before ranking.",
+    "cue": "When reviewing a video, focus only on the movement marked 'Movement to evaluate.'"
   },
   "cueInstructions": {
     "second": ["You will see two robot movements in each video.", "Please evaluate only the second movement, which is marked with the label \"{label}.\"", "The first movement provides context for the interaction and is not the movement you are being asked to evaluate."],

@@ -1,6 +1,6 @@
 'use strict';
 window.PRETEST_CONFIG = Object.freeze({
-  version: 'pretest-datapipe-0.6.0-v2',
+  version: 'pretest-datapipe-0.6.1-v2',
   questionnaireVersion: 'v2',
   // Execution mode:
   // - 'local_test': Local browser test only (no DataPipe network requests; localStorage + export buttons enabled).
@@ -34,6 +34,23 @@ window.PRETEST_CONFIG = Object.freeze({
     cueStartSec: null,
     cueEndSec: null
   }),
+  rankingMovementNames: Object.freeze({
+    T1_A1_HeadOrientation: 'Head Orientation',
+    T1_A2_Gaze: 'Gaze',
+    T1_A3_Nod: 'Nod',
+    T1_A4_HeadBodyOrientation: 'Head and Body Orientation',
+    T1_A5_UserOrientedNod: 'User-oriented Nod',
+    T2_Departure_B1_HeadGaze: 'Head Gaze',
+    T2_Departure_B2_BodyOrientation: 'Body Orientation',
+    T2_Departure_B3_GazeThenBody: 'Gaze then Body Orientation',
+    T2_Departure_B4_PreparatoryTranslation: 'Preparatory Translation',
+    T2_Departure_B5_PreparatoryRotation: 'Preparatory Rotation',
+    T2_Approach_B1_HeadGaze: 'Head Gaze',
+    T2_Approach_B2_BodyOrientation: 'Body Orientation',
+    T2_Approach_B3_GazeThenBody: 'Gaze then Body Orientation',
+    T2_Approach_B4_PreparatoryTranslation: 'Preparatory Translation',
+    T2_Approach_B5_PreparatoryRotation: 'Preparatory Rotation'
+  }),
   evaluationCue: Object.freeze({
     enabled: true,
     text: 'Movement to evaluate',
@@ -42,7 +59,7 @@ window.PRETEST_CONFIG = Object.freeze({
     byBlock: Object.freeze({
       T1: { enabled: false, leadTimeSec: 0.2, cueEndSec: 4.5 },
       T2_Departure: { leadTimeSec: 0.3, cueEndSec: 12.5 },
-      T2_Approach: { leadTimeSec: -2.5, cueEndSec: null } // Negative lead delays the cue.
+      T2_Approach: { leadTimeSec: -2.5, startOffsetSec: -1, cueEndSec: null } // Offset only shifts the label start.
     }),
     // Key by video_id. A numeric evaluationEndSec sets the signal and cue end;
     // null keeps the cue up until the video ends. Omit it to keep the block cue end.

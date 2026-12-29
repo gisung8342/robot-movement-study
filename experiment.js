@@ -61,7 +61,10 @@
 
   try {
     D.validateStimuli(stimuli, Q);
-    stimuli.forEach(item => Cue.plan(cfg.evaluationCue, item));
+    stimuli.forEach(item => {
+      Cue.plan(cfg.evaluationCue, item);
+      if (!cfg.rankingMovementNames[item.condition_id]?.trim()) throw new Error('Missing ranking name for ' + item.condition_id);
+    });
     const expectedBlocks = D.getBlockIds(stimuli);
     if (!['fixed', 't1_first_random_t2'].includes(cfg.blockOrder)) {
       throw new Error('The participant instructions require the single-movement block to be first.');
@@ -1099,6 +1102,8 @@
       const cuePlan = Cue.plan(cueConfig, item, mocked && !isPractice);
       const info = { ...item, is_practice: isPractice };
       const nextLabel = isPractice ? 'Continue to study' : 'Continue to questions';
+      const practiceIntro = isPractice ? `<div class="practice-video-intro${mocked ? ' mock' : ' is-overlay'}">
+        <strong>${esc(copy.practice.videoTitle)}</strong><p>${esc(copy.practice.videoHint)}</p></div>` : '';
       add('video', `<section class="screen">
         <p class="block-position">${isPractice ? 'Practice' : `Block ${block.block_position} of ${plan.length}`}</p>
         <h2>${isPractice ? 'Practice video' : `Video ${item.within_block_order} of ${block.items.length}`}</h2>
@@ -1106,8 +1111,9 @@
         ${item.request ? `<h3>Your request</h3><p>${esc(item.request)}</p>` : ''}
         <div id="audio-notice" class="audio-notice"><span aria-hidden="true">🔊</span> Please make sure your audio is enabled and your volume is set to a comfortable level.</div>
         <div class="video-wrapper">
-          ${mocked ? '<div class="mock" style="min-height:120px">DEV MOCK VIDEO — simulated playback</div>' : '<video id="stimulus-video" tabindex="-1" oncontextmenu="return false" playsinline preload="auto" disablepictureinpicture disableremoteplayback></video>'}
-          ${cuePlan.evaluation_cue_enabled ? `<span id="evaluation-cue" hidden>${esc(cuePlan.evaluation_cue_text)}</span>` : ''}
+          ${mocked ? (isPractice ? '' : '<div class="mock" style="min-height:120px">DEV MOCK VIDEO — simulated playback</div>') : '<video id="stimulus-video" tabindex="-1" oncontextmenu="return false" playsinline preload="auto" disablepictureinpicture disableremoteplayback></video>'}
+          ${practiceIntro}
+          ${cuePlan.evaluation_cue_enabled ? `<span id="evaluation-cue" class="evaluation-cue" hidden>${esc(cuePlan.evaluation_cue_text)}</span>` : ''}
         </div>
         <p id="vstatus" class="subtle" aria-live="polite"></p>
         ${renderFooter(`<button id="play" type="button">Play video</button>${!isPractice && item.within_block_order > 1 ? breakButton : ''}
@@ -1238,6 +1244,7 @@
             }
             resuming = false;
             notice.hidden = true;
+            if (isPractice && !mocked) el.querySelector('.practice-video-intro').hidden = true;
             play.hidden = true;
             message.textContent = 'Video playing…';
             armWatchdog();
@@ -1561,6 +1568,7 @@
       const rankMeta = Q.rankings?.[block.block_id];
       if (rankMeta) {
         const candidates = D.makeRankingCandidates(block.items);
+        const cuePlans = candidates.map(cand => Cue.plan(cfg.evaluationCue, cand, isItemMocked(cand)));
         const rankOptionsHtml = `<option value="">Select rank…</option>` +
           candidates.map((_, idx) => {
             const r = idx + 1;
@@ -1571,13 +1579,15 @@
         const cardsHtml = candidates.map((cand, idx) => {
           const mocked = isItemMocked(cand);
           return `<article class="rank-card" data-cond="${esc(cand.condition_id)}">
+            <span class="subtle" id="rstate-${idx}" aria-live="polite"></span>
             <div class="rank-card-header">
-              <h3>${esc(cand.display_label)}</h3>
-              <span class="subtle" id="rstate-${idx}" aria-live="polite"></span>
+              <h3>${esc(cfg.rankingMovementNames[cand.condition_id])}</h3>
             </div>
-            ${mocked
+            <div class="video-wrapper">${mocked
               ? `<div class="mock">DEV MOCK VIDEO (${esc(cand.display_label)})</div>`
               : `<video id="rvideo-${idx}" tabindex="-1" oncontextmenu="return false" playsinline preload="auto" disablepictureinpicture disableremoteplayback></video>`}
+              ${cuePlans[idx].evaluation_cue_enabled ? `<span id="rank-cue-${idx}" class="evaluation-cue" hidden>${esc(cuePlans[idx].evaluation_cue_text)}</span>` : ''}
+            </div>
             <div class="rank-controls">
               <button type="button" class="secondary rank-play-btn" data-idx="${idx}">Play video</button>
             </div>
@@ -1593,7 +1603,9 @@
           `<section class="screen wide">
             <p class="subtle">Block ${block.block_position} of ${plan.length} &middot; Preference Ranking</p>
             <h2>${esc(rankMeta.text)}</h2>
-            <p class="subtle">${esc(rankMeta.scaleHint)}. You may replay any video below before finalizing your ranking. Assign each rank (1–${candidates.length}) to exactly one movement.</p>
+            <p class="subtle">${esc(rankMeta.scaleHint)}. Assign each rank (1–${candidates.length}) to exactly one movement.</p>
+            <p>${esc(copy.rankingReview.names)}</p>
+            ${cuePlans.some(plan => plan.evaluation_cue_enabled || plan.evaluation_cue_planned_start_sec !== null) ? `<p>${esc(copy.rankingReview.cue)}</p>` : ''}
             <form id="rankingForm">
               <div class="ranking-grid">${cardsHtml}</div>
               <p id="rank-err" class="error" role="alert"></p>
@@ -1611,10 +1623,6 @@
             for (const control of [...selects, ...playBtns]) {
               control.addEventListener(control.tagName === 'SELECT' ? 'change' : 'click', () => { pause.hidden = true; });
             }
-            const replayCounts = new Map(candidates.map(c => [c.condition_id, 0]));
-            const mockTimers = new Map();
-            let playingIdx = null;
-
             el.querySelector('#stop-study-btn').onclick = () => openStopConfirmation();
 
             log('ranking_started', {
@@ -1623,91 +1631,97 @@
               candidates: candidates.map(c => ({
                 display_position: c.display_position,
                 display_label: c.display_label,
+                movement_name: cfg.rankingMovementNames[c.condition_id],
                 condition_id: c.condition_id,
                 gesture_id: c.gesture_id
               }))
             });
 
-            // Bind real video sources from preloaded blob URLs
-            const videoEls = candidates.map((cand, idx) => {
-              const v = el.querySelector(`#rvideo-${idx}`);
-              if (v) {
-                v.src = urls.get(cand.video_id) || cand.video_file;
-                v.controls = false;
-                v.muted = false;
-                v.playbackRate = 1;
-                v.addEventListener('ended', () => {
-                  const card = el.querySelector(`.rank-card[data-cond="${CSS.escape(cand.condition_id)}"]`);
-                  card?.classList.remove('is-playing');
-                  const st = el.querySelector(`#rstate-${idx}`);
-                  if (st) st.textContent = 'Finished';
-                  const btn = playBtns[idx];
-                  if (btn) btn.textContent = 'Replay video';
-                  if (playingIdx === idx) playingIdx = null;
-                });
+            const blocked = () => terminal || t !== token || stopModalOpen || warningModalOpen;
+            let activeReview = null;
+            const reviews = candidates.map((cand, idx) => {
+              const realVideo = el.querySelector(`#rvideo-${idx}`);
+              const video = realVideo || mockVideo(0.25);
+              if (realVideo) realVideo.src = urls.get(cand.video_id) || cand.video_file;
+              const btn = playBtns[idx];
+              const card = btn.closest('.rank-card');
+              const statusEl = el.querySelector(`#rstate-${idx}`);
+              const cuePlan = cuePlans[idx];
+              const review = { requests: 0, playCount: 0, watchMs: 0, cueEvents: [] };
+              let attempt = null;
+              let lastTime = 0;
+              const detail = { ranking_id: rankMeta.id, block_id: block.block_id, condition_id: cand.condition_id,
+                video_id: cand.video_id, mocked_video: !realVideo };
+
+              function sample() {
+                const mediaMs = Math.round(video.currentTime * 1000);
+                if (realVideo && activeReview === review && attempt?.started && !video.seeking && mediaMs >= lastTime) {
+                  review.watchMs += mediaMs - lastTime;
+                }
+                lastTime = mediaMs;
               }
-              return v;
-            });
 
-            function pauseAllRankingVideos() {
-              for (const tm of mockTimers.values()) clearTimeout(tm);
-              mockTimers.clear();
-              videoEls.forEach((v, idx) => {
-                if (v && !v.paused) {
-                  try { v.pause(); } catch {}
-                }
-                const card = el.querySelector(`.rank-card[data-cond="${CSS.escape(candidates[idx].condition_id)}"]`);
-                card?.classList.remove('is-playing');
-                const btn = playBtns[idx];
-                if (btn && btn.textContent === 'Pause') btn.textContent = 'Replay video';
-              });
-              playingIdx = null;
-            }
+              const cue = cuePlan.evaluation_cue_enabled ? Cue.attach(video, el.querySelector(`#rank-cue-${idx}`), cuePlan, ts,
+                (visible, videoTime, elapsedMs) => {
+                  const event = { visible, video_time_sec: videoTime, elapsed_ms: elapsedMs, play_count: review.playCount };
+                  review.cueEvents.push(event);
+                  log('ranking_evaluation_cue', { ...detail, ...event });
+                }) : null;
 
-            playBtns.forEach(btn => {
+              review.stop = (outcome = 'paused') => {
+                if (activeReview !== review) return;
+                sample();
+                activeReview = null;
+                video.pause();
+                cue?.hide();
+                card.classList.remove('is-playing');
+                btn.textContent = review.playCount ? 'Replay video' : 'Play video';
+                statusEl.textContent = { completed: 'Finished', failed: 'Could not play. Try again.' }[outcome] || 'Paused';
+                log('ranking_video_playback_ended', { ...detail, outcome, play_count: review.playCount,
+                  watch_time_ms: realVideo ? review.watchMs : null });
+                attempt = null;
+              };
+
+              const handlers = {
+                playing: () => {
+                  if (activeReview !== review || blocked()) { video.pause(); cue?.hide(); return; }
+                  if (attempt.started) return;
+                  attempt.started = true;
+                  review.playCount++;
+                  log('ranking_video_started', { ...detail, play_count: review.playCount });
+                },
+                timeupdate: sample,
+                seeked: () => { lastTime = Math.round(video.currentTime * 1000); },
+                ended: () => review.stop('completed'),
+                error: () => review.stop('failed')
+              };
+              for (const [event, handler] of Object.entries(handlers)) video.addEventListener(event, handler);
               btn.onclick = async () => {
-                if (terminal || stopModalOpen || warningModalOpen) return;
-                const idx = Number(btn.dataset.idx);
-                const cand = candidates[idx];
-                const mocked = isItemMocked(cand);
-                const st = el.querySelector(`#rstate-${idx}`);
-                const card = el.querySelector(`.rank-card[data-cond="${CSS.escape(cand.condition_id)}"]`);
-
-                if (playingIdx === idx) {
-                  pauseAllRankingVideos();
-                  if (st) st.textContent = 'Paused';
-                  return;
-                }
-
-                // Prevent simultaneous playback of multiple ranking videos
-                pauseAllRankingVideos();
-                playingIdx = idx;
-                replayCounts.set(cand.condition_id, (replayCounts.get(cand.condition_id) || 0) + 1);
-                card?.classList.add('is-playing');
+                if (blocked()) return;
+                if (activeReview === review) { review.stop(); return; }
+                activeReview?.stop('switched');
+                activeReview = review;
+                const requested = attempt = { started: false };
+                review.requests++;
+                cue?.hide();
+                card.classList.add('is-playing');
                 btn.textContent = 'Pause';
-                if (st) st.textContent = 'Playing…';
-
-                if (mocked) {
-                  const tm = setTimeout(() => {
-                    card?.classList.remove('is-playing');
-                    btn.textContent = 'Replay video';
-                    if (st) st.textContent = 'Finished';
-                    if (playingIdx === idx) playingIdx = null;
-                  }, 250);
-                  mockTimers.set(idx, tm);
-                } else {
-                  const v = videoEls[idx];
-                  try {
-                    v.currentTime = 0;
-                    await v.play();
-                  } catch {
-                    card?.classList.remove('is-playing');
-                    btn.textContent = 'Play video';
-                    if (st) st.textContent = 'Could not play. Try again.';
-                    playingIdx = null;
-                  }
+                statusEl.textContent = 'Playing…';
+                try {
+                  video.currentTime = 0;
+                  lastTime = 0;
+                  await video.play();
+                } catch {
+                  if (attempt === requested) review.stop('failed');
                 }
               };
+              review.dispose = () => {
+                review.stop('closed');
+                cue?.dispose();
+                for (const [event, handler] of Object.entries(handlers)) video.removeEventListener(event, handler);
+                if (realVideo) { realVideo.removeAttribute('src'); realVideo.load(); }
+              };
+              return review;
             });
 
             function validateRanks(showMissingError = false) {
@@ -1742,35 +1756,25 @@
             });
 
             activeTrialHooks = {
-              pauseForModal: () => pauseAllRankingVideos(),
+              pauseForModal: () => activeReview?.stop('modal'),
               resumeAfterStopCancel: () => {},
               resetAfterWarning: () => {} // Preserve candidate mapping and entered ranks!
             };
 
-            cleanup = () => {
-              pauseAllRankingVideos();
-              videoEls.forEach(v => {
-                if (v) {
-                  try {
-                    v.pause();
-                    v.removeAttribute('src');
-                    v.load();
-                  } catch {}
-                }
-              });
-            };
+            cleanup = () => reviews.forEach(review => review.dispose());
 
             form.onsubmit = e => {
               e.preventDefault();
               if (terminal || stopModalOpen || warningModalOpen) return;
               if (!validateRanks(true)) return;
 
-              pauseAllRankingVideos();
+              activeReview?.stop('ranking_submitted');
               const timing = getScreenTimingSnapshot();
 
               const rankedEntries = candidates.map((cand, idx) => {
                 const rankVal = Number(selects[idx].value);
-                const replays = replayCounts.get(cand.condition_id) || 0;
+                const review = reviews[idx];
+                const replays = review.requests;
                 const row = rows.find(r => r.condition_id === cand.condition_id);
                 if (row) {
                   row.gesture_preference_rank = rankVal;
@@ -1788,8 +1792,13 @@
                   gesture_id: cand.gesture_id,
                   gesture_type: cand.gesture_type,
                   video_id: cand.video_id,
+                  movement_name: cfg.rankingMovementNames[cand.condition_id],
                   rank: rankVal,
-                  replay_count: replays
+                  replay_count: replays,
+                  ranking_video_play_count: review.playCount,
+                  ranking_video_total_watch_time_ms: isItemMocked(cand) ? null : review.watchMs,
+                  ranking_evaluation_cue_events: review.cueEvents,
+                  evaluation_cue_context_offset_sec: cuePlans[idx].evaluation_cue_context_offset_sec
                 };
               });
 

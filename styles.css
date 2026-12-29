@@ -37,7 +37,10 @@ textarea{width:100%;resize:vertical}
 video{width:100%;max-height:62vh;background:black;display:block;margin:12px 0;pointer-events:none;border-radius:6px}
 .video-wrapper{--evaluation-cue-top:7.5%;position:relative;width:fit-content;max-width:100%;margin:12px auto}
 .video-wrapper video{width:auto;max-width:100%;margin:0}
-#evaluation-cue{position:absolute;top:var(--evaluation-cue-top);left:50%;transform:translateX(-50%);pointer-events:none;background:rgba(0,0,0,.75);color:#fff;font-size:clamp(14px,4vw,18px);font-weight:650;border-radius:6px;padding:.3em .75em;white-space:nowrap}
+.evaluation-cue{position:absolute;top:var(--evaluation-cue-top);left:50%;transform:translateX(-50%);pointer-events:none;background:rgba(0,0,0,.75);color:#fff;font-size:clamp(14px,4vw,18px);font-weight:650;border-radius:6px;padding:.3em .75em;white-space:nowrap}
+.practice-video-intro{text-align:center;padding:1rem;align-content:center;min-height:120px}
+.practice-video-intro p{margin:.35rem 0 0}
+.practice-video-intro.is-overlay{position:absolute;inset:0;min-height:0;background:rgba(255,255,255,.92);pointer-events:none}
 .audio-notice{background:#f1f4f6;padding:.65rem .8rem;border-radius:6px;font-size:.95rem}
 .video-actions{display:flex;gap:.75rem;flex-wrap:wrap}
 .video-actions[hidden]{display:none}
@@ -65,7 +68,10 @@ code{background:#eef3f7;padding:1px 5px;border-radius:4px;font-size:.9em;word-br
 .rank-card{border:1px solid var(--line);border-radius:8px;padding:12px;background:#fafcfe;display:flex;flex-direction:column;gap:8px}
 .rank-card.is-playing{border-color:var(--accent);box-shadow:0 0 0 2px rgba(32,93,133,.18)}
 .rank-card.has-dup{border-color:var(--danger);background:#fdf5f5}
-.rank-card-header{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.rank-card-header{text-align:center}
+.rank-card-header h3{margin:0;overflow-wrap:anywhere}
+.rank-card .video-wrapper{margin:0 auto}
+.rank-card > [aria-live]{min-height:1.5em}
 .rank-card video{max-height:170px;margin:0}
 .rank-card .mock{height:130px;margin:0;font-size:13px}
 .rank-controls{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
