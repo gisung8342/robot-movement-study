@@ -1,6 +1,6 @@
 'use strict';
 window.PRETEST_CONFIG = Object.freeze({
-  version: 'pretest-datapipe-0.6.1-v2',
+  version: 'pretest-datapipe-0.6.2-v2',
   questionnaireVersion: 'v2',
   // Execution mode:
   // - 'local_test': Local browser test only (no DataPipe network requests; localStorage + export buttons enabled).
@@ -59,7 +59,7 @@ window.PRETEST_CONFIG = Object.freeze({
     byBlock: Object.freeze({
       T1: { enabled: false, leadTimeSec: 0.2, cueEndSec: 4.5 },
       T2_Departure: { leadTimeSec: 0.3, cueEndSec: 12.5 },
-      T2_Approach: { leadTimeSec: -2.5, startOffsetSec: -1, cueEndSec: null } // Offset only shifts the label start.
+      T2_Approach: { leadTimeSec: 0.3, cueEndSec: 12.5 }
     }),
     // Key by video_id. A numeric evaluationEndSec sets the signal and cue end;
     // null keeps the cue up until the video ends. Omit it to keep the block cue end.
